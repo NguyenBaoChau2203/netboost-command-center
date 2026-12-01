@@ -143,6 +143,7 @@ function Get-NetBoostMoleRelease {
         'AMD64' { 'x64' }; 'ARM64' { 'arm64' }; default { throw "Unsupported Windows architecture: $processor" }
     }
     # /releases/latest normally points to macOS. Search published Windows tags.
+    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
     for ($page = 1; $page -le 5; $page++) {
         # Invoke-RestMethod returns a JSON array as one pipeline object. Assign
         # before normalizing it, otherwise @(...command...) creates a nested array.
@@ -198,7 +199,14 @@ function Invoke-NetBoostMoleSelection {
             return 'cancelled'
         }
     }
-    & $ActionInvoker $action.Action $Installation $Release | Out-Null
+    $act = if (Get-Command Start-UiActivity -ErrorAction SilentlyContinue) {
+        Start-UiActivity -Label "$($action.Label)..." -QuietWhenRedirected
+    } else { $null }
+    try {
+        & $ActionInvoker $action.Action $Installation $Release | Out-Null
+    } finally {
+        if ($act) { Complete-UiActivity -Handle $act -Status Clear }
+    }
     return 'completed'
 }
 
@@ -242,12 +250,20 @@ function Install-NetBoostMoleRelease {
     $work = Join-Path $tempParent ('netboost-mole-' + [guid]::NewGuid().ToString('N'))
     Assert-NetBoostMolePhysicalPath $work
     [void](New-Item -ItemType Directory -Path $work -ErrorAction Stop)
+    $text = Get-NetBoostMoleText
+    $instAct = if (Get-Command Start-UiActivity -ErrorAction SilentlyContinue) {
+        Start-UiActivity -Label $text.Download -Total 4 -QuietWhenRedirected
+    } else { $null }
     try {
-        Write-Status Info (Get-NetBoostMoleText).Download
+        Write-Status Info $text.Download
+        if ($instAct) { Update-UiActivity -Handle $instAct -Current 1 -Total 4 -Label "[1/4] $($text.Download)" }
         $archive = Join-Path $work $Release.AssetName
+        [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
         Invoke-WebRequest -UseBasicParsing -Uri $Release.AssetUrl -OutFile $archive -TimeoutSec 120 -ErrorAction Stop
+        if ($instAct) { Update-UiActivity -Handle $instAct -Current 2 -Total 4 -Label "[2/4] SHA-256..." }
         $hash = (Get-FileHash -LiteralPath $archive -Algorithm SHA256 -ErrorAction Stop).Hash
         if ($hash -ine $Release.Sha256) { throw 'Mole ZIP SHA-256 mismatch. Nothing was installed.' }
+        if ($instAct) { Update-UiActivity -Handle $instAct -Current 3 -Total 4 -Label "[3/4] Expand-Archive..." }
         $extract = Join-Path $work 'extracted'
         Expand-Archive -LiteralPath $archive -DestinationPath $extract -ErrorAction Stop
         $installers = @(Get-ChildItem -LiteralPath $extract -Filter install.ps1 -Recurse -File -ErrorAction Stop | Where-Object {
@@ -256,12 +272,17 @@ function Install-NetBoostMoleRelease {
         if ($installers.Count -ne 1) { throw 'The release ZIP has an unexpected installer layout.' }
         $package = Get-NetBoostMoleInstallation -CandidateRoots @($installers[0].DirectoryName)
         if (-not $package.Installed -or $package.Version -ne $Release.Version) { throw 'The ZIP version does not match the selected Windows release.' }
+        if ($instAct) {
+            Update-UiActivity -Handle $instAct -Current 4 -Total 4 -Label '[4/4] Installing Mole CLI...'
+            Complete-UiActivity -Handle $instAct -Status Clear
+        }
         $arguments = @('-InstallDir', $root, '-AddToPath')
         if ($Installation.Installed) { $arguments += '-Force' }
         Invoke-NetBoostMolePowerShell -ScriptPath $installers[0].FullName -Arguments $arguments
         $installed = Get-NetBoostMoleInstallation -CandidateRoots @($root)
         if (-not $installed.Installed -or $installed.Version -ne $Release.Version) { throw 'The installed Mole version could not be verified.' }
     } finally {
+        if ($instAct) { Complete-UiActivity -Handle $instAct -Status Clear }
         # Only this invocation's resolved temporary directory may be removed.
         $resolvedWork = [IO.Path]::GetFullPath($work)
         if ([IO.Path]::GetDirectoryName($resolvedWork) -ne $tempParent -or
@@ -320,15 +341,21 @@ function Show-NetBoostMoleCenter {
     $release = $null
     $checkRelease = $true
     $checkError = $null
+    $hasUi = [bool](Get-Command Start-UiActivity -ErrorAction SilentlyContinue)
     while ($true) {
         $text = Get-NetBoostMoleText
         if ($checkRelease) {
-            Write-Status Info $text.Checking
+            $relAct = if ($hasUi) { Start-UiActivity -Label $text.Checking -QuietWhenRedirected } else { $null }
+            if (-not $relAct -or -not $relAct.Interactive) { Write-Status Info $text.Checking }
             try { $release = & $ReleaseReader; $checkError = $null }
             catch { $release = $null; $checkError = $_.Exception.Message }
+            finally { if ($relAct) { Complete-UiActivity -Handle $relAct -Status Clear } }
             $checkRelease = $false
         }
-        $installation = & $InstallationReader
+        $scanAct = if ($hasUi) { Start-UiActivity -Label $text.Title -QuietWhenRedirected } else { $null }
+        try { $installation = & $InstallationReader }
+        finally { if ($scanAct) { Complete-UiActivity -Handle $scanAct -Status Clear } }
+        if ($hasUi -and (Test-NetBoostInteractiveConsole)) { try { Clear-Host } catch {} }
         Write-UiHeader $text.Title 'Tools'
         Write-Line $text.Source DarkGray
         if ($installation.Installed) {

@@ -12,6 +12,7 @@ Run these from the repository root in Windows PowerShell 5.1. Each suite uses di
 .\tests\cs2-registry.ps1
 .\tests\cs2-native.ps1
 .\tests\cli-cleanup-center.ps1
+.\tests\cli-ui-ux.ps1
 .\tests\cleanup-safety.ps1
 .\tests\cleanup-display.ps1
 .\tests\mole-integration.ps1
@@ -32,6 +33,7 @@ Run these from the repository root in Windows PowerShell 5.1. Each suite uses di
 | cs2-native | Native bridge scope validation refuses empty profiles or profiles shared with other games/apps |
 | terminal-only | Removed components/dependencies absent, HTTP functions absent, all 15 cleanup targets retained, legacy flags rejected without launching anything, CLI logging privacy, menu 18/19 routing |
 | cli-cleanup-center | Safe/confirmed/advanced mappings, exact CONFIRM behavior, localized labels and main-menu routing |
+| cli-ui-ux | ConsoleSpinner frames/progress/truncation, non-interactive zero-noise activity lifecycle, IPv4 probe progress callbacks and bilingual UI formatting |
 | cleanup-safety | Canonical roots, child containment, Prefetch policies, deep/confirmation guards, Windows Update service restoration and synchronous dispatch |
 | cleanup-display | Space vs other keys, per-run/cross-target output skipping, continued real fixture deletion and accurate locked-file counts, visible summaries/errors, reset/finally restoration and unavailable-console fallback |
 | mole-integration | Version/channel detection, official release URLs/digests, install/update/uninstall confirmation, local ZIP fixtures and offline behavior |

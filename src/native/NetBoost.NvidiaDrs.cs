@@ -55,7 +55,9 @@ namespace NetBoost {
             library=LoadLibraryEx(IntPtr.Size==8?"nvapi64.dll":"nvapi.dll",IntPtr.Zero,0x800);
             if(library==IntPtr.Zero) throw new InvalidOperationException("NVIDIA NVAPI is unavailable in the system directory.");
             try {
-                query=(Query)Marshal.GetDelegateForFunctionPointer(GetProcAddress(library,"nvapi_QueryInterface"),typeof(Query));
+                IntPtr queryPtr=GetProcAddress(library,"nvapi_QueryInterface");
+                if(queryPtr==IntPtr.Zero) throw new InvalidOperationException("NVIDIA NVAPI does not expose nvapi_QueryInterface.");
+                query=(Query)Marshal.GetDelegateForFunctionPointer(queryPtr,typeof(Query));
                 Check(Function<Initialize>(0x0150e828)(),"Initialize");
                 Check(Function<CreateSession>(0x0694d52e)(out session),"Create DRS session");
                 Check(Function<SessionAction>(0x375dbd6b)(session),"Load DRS settings");
@@ -108,6 +110,7 @@ namespace NetBoost {
             return new DriverSnapshot{ProfileName=profileName,Settings=new[]{Read(274197361U),Read(6600001U)}};
         }
         public void Apply(DriverSnapshot snapshot) {
+            if(snapshot==null) throw new ArgumentNullException("snapshot");
             if(!String.Equals(snapshot.ProfileName,profileName,StringComparison.Ordinal)) throw new InvalidOperationException("CS2 NVIDIA profile association changed; refusing to edit another profile.");
             if(snapshot.Settings==null || snapshot.Settings.Length!=2) throw new ArgumentException("Exactly two reviewed settings are required.");
             var seen=new HashSet<uint>();
@@ -128,7 +131,10 @@ namespace NetBoost {
             Check(Function<SessionAction>(0xfcbc7e14)(session),"Save CS2 driver settings");
         }
         public void Dispose() {
-            if(session!=IntPtr.Zero) { Function<SessionAction>(0xdad9cff8)(session); session=IntPtr.Zero; }
+            if(session!=IntPtr.Zero) {
+                try { Function<SessionAction>(0xdad9cff8)(session); }
+                finally { session=IntPtr.Zero; }
+            }
             if(library!=IntPtr.Zero) { FreeLibrary(library); library=IntPtr.Zero; }
         }
     }

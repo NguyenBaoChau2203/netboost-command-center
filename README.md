@@ -4,12 +4,14 @@ A terminal-based Windows network, cleanup and CS2 preparation toolkit, with opti
 
 Windows 10/11 · Windows PowerShell 5.1 · Vietnamese / English · MIT
 
-**Current release: v1.2.1** — [Download the portable ZIP](https://github.com/NguyenBaoChau2203/netboost-command-center/releases/download/v1.2.1/NetBoost-Command-Center-v1.2.1.zip) · [SHA-256 checksum](https://github.com/NguyenBaoChau2203/netboost-command-center/releases/download/v1.2.1/NetBoost-Command-Center-v1.2.1.zip.sha256) · [Release notes](docs/releases/v1.2.1.md)
+**Current release: v1.2.2** — [Download the portable ZIP](https://github.com/NguyenBaoChau2203/netboost-command-center/releases/download/v1.2.2/NetBoost-Command-Center-v1.2.2.zip) · [SHA-256 checksum](https://github.com/NguyenBaoChau2203/netboost-command-center/releases/download/v1.2.2/NetBoost-Command-Center-v1.2.2.zip.sha256) · [Release notes](docs/releases/v1.2.2.md)
 
-## Changes in v1.2.1
+## Changes in v1.2.2
 
-- Press **Space** during cleanup file output to hide the remaining details for that run. Deletion continues, accurate summaries and important target warnings/errors remain visible, and the next run displays details again.
-- Uses nonblocking console input; no background thread or persistent setting. Existing cleanup policies and CS2 backups are preserved.
+- Recommended cleanup shows the current target, items checked and elapsed time. The final summary counts targets with warnings even when **Space** hides individual file details.
+- Cleanup checks the physical path when deleting an entry and preserves read-only attributes if deletion fails.
+- Auto DNS binds probes to the selected adapter. Network tuning validates the current settings before each apply so an incomplete reading leaves the restore journal usable.
+- The portable BAT launcher supports folder names containing parentheses, spaces and ampersands.
 
 ## Features introduced in v1.2.0
 
@@ -69,6 +71,8 @@ Mole and Win11Debloat retain options 18 and 19. The menu starts without running 
 
 NetBoost measures six ping samples each for Google (8.8.8.8) and Cloudflare (1.1.1.1) and can apply the faster provider. A tie keeps the current DNS, and a failed comparison leaves DNS unchanged. You can also explicitly choose either provider, flush the resolver cache, or reset DNS to DHCP.
 
+Auto DNS ranks available IPv4 default routes by the sum of the route and interface metrics. Both probes use a preferred source address from the selected adapter. Before applying DNS, NetBoost verifies that the same adapter is still online at that interface index.
+
 The optional **NetBoost Auto DNS Optimizer** scheduled task runs 30 seconds after Windows logon. Create it with option 5 or remove it with option 6. It uses the current user's highest available privileges; DNS changes and task management require administrator rights.
 
 ## Cleanup Center
@@ -84,7 +88,7 @@ The standalone `NetBoost.Cleanup.ps1` module defines and validates these 15 targ
 | Target | Scope / policy |
 |---|---|
 | User Temp | `%TEMP%`; safe retains 24 hours, advanced retains 1 hour |
-| Windows Temp | `C:\Windows\Temp`; same retention |
+| Windows Temp | `%SystemRoot%\Temp`; same retention |
 | DirectX cache | `%LOCALAPPDATA%\D3DSCache` |
 | NVIDIA cache | `DXCache`, `GLCache`, `NV_Cache` |
 | Steam cache | Discovered `shadercache\730` directories |
@@ -101,7 +105,9 @@ The standalone `NetBoost.Cleanup.ps1` module defines and validates these 15 targ
 
 Cleanup validates canonical roots and child containment, rejects root/profile/Windows-directory deletion and linked traversal, and skips locked files. Windows Update cleanup restores the original running/stopped states of wuauserv and BITS even after errors. Core cleanup does not terminate user applications or graphics drivers.
 
-Events print to the terminal. While file details are scrolling, press **Space** to hide the remaining file/directory rows for that cleanup run. Deletion continues, and summaries and target-level warnings/errors stay visible. Skipped/failed-file counts are still included in the results. The next cleanup run shows details again. Space skips output, so ongoing disk operations must finish before the final results can be accurate. Input is checked without waiting; redirected/noninteractive runs keep normal logging.
+Each run shows the current target and the total number of selected targets. Filesystem cleanup checks and deletes eligible files as it visits each folder. During a long scan the terminal reports files and folders checked, files deleted and elapsed time, including when every file is too recent to remove. The thumbnail target selects only `thumbcache_*.db` files.
+
+While file details are scrolling, press **Space** to hide the remaining file/directory rows for that run. Progress, summaries and target-level warnings/errors stay visible. The next run shows details again. Input is checked without waiting. Windows-managed operations such as Delivery Optimization report completion when their command returns.
 
 Parent paths are hidden by default. Use `--detailed-cleanup-logs` to include complete paths for that process. NetBoost does not persist a settings file or start a local server.
 
@@ -118,6 +124,8 @@ Option **[20]** (or `--check-throttle`, `--optimize-throttle`, `--revert-throttl
 - **Adapter Link Speed**: Verifies physical hardware link speed negotiation (e.g. alerts if a Gigabit network card is running at 100 Mbps).
 
 Includes 1-Click Optimization with automatic baseline backup to `%LOCALAPPDATA%\NetBoost\backup-network-throttle.json` (preserving the original baseline across repeated runs) and a 1-Click Restore function that safely restores or removes unconfigured properties. Restore refuses to reset settings when the original backup is missing or invalid. Backup writes and completion metadata use atomic persistence; unknown original TCP/RSS state blocks optimization.
+
+New backups record which settings NetBoost changed. Restore preserves QoS and later edits to unrelated settings. If a managed value differs from both the original and the applied value, restore reports the conflict and keeps the backup active for a retry. A completed restore can be repeated safely. Older backups remain readable and use the saved baseline to identify eligible settings.
 
 ## CS2 preparation with backup and restore
 
@@ -152,7 +160,7 @@ External tools retain their own behavior once opened. NetBoost verifies official
 & '.\NetBoost Command Center.exe' --detailed-cleanup-logs
 ```
 
-Use `--lang en` or `--lang vi` with any supported command. Unsupported options return exit code 2 and show help without opening a manager or performing a system action.
+Use `--lang en` or `--lang vi` with any supported command. A command line accepts one action. Conflicting actions, unsupported options and missing or invalid language values show help and return exit code 2 before dispatch.
 
 ## Build and verify
 

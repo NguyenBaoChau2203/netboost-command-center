@@ -1,25 +1,28 @@
 ﻿#Requires -Version 5.1
 $ErrorActionPreference = 'Continue'
-[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new()
-[Console]::InputEncoding = [System.Text.UTF8Encoding]::new()
+try {
+    [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new()
+    [Console]::InputEncoding = [System.Text.UTF8Encoding]::new()
+} catch {}
 
 $AppName = 'NetBoost Command Center'
-$AppVersion = '1.2.1'
+$AppVersion = '1.2.2'
 $TaskName = 'NetBoost Auto DNS Optimizer'
 $ScriptPath = $PSCommandPath
 $RawArgs = @($args)
 $UseFancyUi = $false
 $UseAsciiUi = -not $UseFancyUi
+$script:CleanupRunStats = $null
 
 # Global Language Configuration (VI: Vietnamese without accents, EN: English)
 $Language = 'VI'
 
 # Rapid command-line argument scanning for dynamic language selection
 for ($i = 0; $i -lt $RawArgs.Count; $i++) {
-    $arg = $RawArgs[$i].ToLowerInvariant()
+    $arg = ([string]$RawArgs[$i]).ToLowerInvariant()
     if ($arg -eq '--lang' -or $arg -eq '-lang') {
         if ($i + 1 -lt $RawArgs.Count) {
-            $val = $RawArgs[$i + 1].ToUpperInvariant()
+            $val = ([string]$RawArgs[$i + 1]).ToUpperInvariant()
             if ($val -eq 'EN' -or $val -eq 'VI') {
                 $Language = $val
             }
@@ -28,245 +31,317 @@ for ($i = 0; $i -lt $RawArgs.Count; $i++) {
 }
 
 # Translation Dictionary (Localizations strictly in clean, accentless strings)
-$T = @{}
-if ($Language -eq 'EN') {
-    $T.HeaderSubtitle = "Quick view: dashboard does not auto-run, view it by selecting option 15."
-    $T.NetworkSec     = "Network / DNS"
-    $T.CleanupSec     = "Cleanup"
-    $T.ToolsSec       = "Tools"
-    $T.PromptChoice   = "Select option"
-    $T.InvalidChoice  = "Invalid option."
-    $T.InvalidArgument = "Unsupported command-line option(s): {0}"
-    $T.PressAnyKey    = "Press any key to return to menu..."
+function Initialize-UiText {
+    $script:T = @{}
+    $T = $script:T
+    if ($Language -eq 'EN') {
+        $T.HeaderSubtitle = "Quick view: dashboard does not auto-run, view it by selecting option 15."
+        $T.NetworkSec     = "Network / DNS"
+        $T.CleanupSec     = "Cleanup"
+        $T.ToolsSec       = "Tools"
+        $T.PromptChoice   = "Select option"
+        $T.InvalidChoice  = "Invalid option."
+        $T.ActionFailed   = "Operation failed"
+        $T.InvalidArgument = "Unsupported command-line option(s): {0}"
+        $T.PressAnyKey    = "Press any key to return to menu..."
 
-    # Menu Items
-    $T.Menu1  = "Auto-select lowest ping DNS right now"
-    $T.Menu2  = "Force Google DNS (8.8.8.8 / 8.8.4.4)"
-    $T.Menu3  = "Force Cloudflare DNS (1.1.1.1 / 1.0.0.1)"
-    $T.Menu4  = "View current DNS status"
-    $T.Menu5  = "Create scheduled task for Auto DNS at logon"
-    $T.Menu6  = "Remove scheduled task for Auto DNS"
-    $T.Menu7  = "Flush DNS cache"
-    $T.Menu8  = "Reset DNS to DHCP/Auto"
-    $T.Menu9  = "Open CLI Cleanup Center (Safe / Advanced)"
-    $T.Menu10 = "Clean Windows & User Temp files older than 24 hours"
-    $T.Menu11 = "Clean Game & Graphics cache"
-    $T.Menu12 = "Clean basic Windows system cache"
-    $T.Menu13 = "Empty Recycle Bin (confirmation required)"
-    $T.Menu14 = "Open Chris Titus WinUtil"
-    $T.Menu15 = "View telemetry Dashboard"
-    $T.Menu16 = "Switch interface language to Vietnamese"
-    $T.Menu18 = "Manage Mole CLI (install / open / update / uninstall)"
-    $T.Menu19 = "Manage Win11Debloat (download / open / update / remove)"
-    $T.Menu20 = "Audit & optimize Windows network throttling"
-    $T.Menu21 = "CS2 preparation (Windows / NVIDIA / Discord / restore)"
-    $T.Menu0  = "Exit program"
+        # Menu Items
+        $T.Menu1  = "Auto-select lowest ping DNS right now"
+        $T.Menu2  = "Force Google DNS (8.8.8.8 / 8.8.4.4)"
+        $T.Menu3  = "Force Cloudflare DNS (1.1.1.1 / 1.0.0.1)"
+        $T.Menu4  = "View current DNS status"
+        $T.Menu5  = "Create scheduled task for Auto DNS at logon"
+        $T.Menu6  = "Remove scheduled task for Auto DNS"
+        $T.Menu7  = "Flush DNS cache"
+        $T.Menu8  = "Reset DNS to DHCP/Auto"
+        $T.Menu9  = "Open CLI Cleanup Center (Safe / Advanced)"
+        $T.Menu10 = "Clean Windows & User Temp files older than 24 hours"
+        $T.Menu11 = "Clean Game & Graphics cache"
+        $T.Menu12 = "Clean basic Windows system cache"
+        $T.Menu13 = "Empty Recycle Bin (confirmation required)"
+        $T.Menu14 = "Open Chris Titus WinUtil"
+        $T.Menu15 = "View telemetry Dashboard"
+        $T.Menu16 = "Switch interface language to Vietnamese"
+        $T.Menu18 = "Manage Mole CLI (install / open / update / uninstall)"
+        $T.Menu19 = "Manage Win11Debloat (download / open / update / remove)"
+        $T.Menu20 = "Audit & optimize Windows network throttling"
+        $T.Menu21 = "CS2 preparation (Windows / NVIDIA / Discord / restore)"
+        $T.Menu0  = "Exit program"
 
-    # Task Outputs & Alerts
-    $T.AdminRequired  = "Administrator privileges required. Relaunching..."
-    $T.NoAdapter      = "No online network adapter found."
-    $T.DnsStatusHead  = "DNS STATUS"
-    $T.DnsStatusAuto  = "DHCP/Auto or no IPv4 DNS configured"
-    $T.CardAdapter    = "Adapter"
-    $T.CardStatus     = "Status"
-    $T.CardDns        = "DNS IPv4"
-    $T.CardTask       = "Auto DNS Task"
-    $T.CardRuntime    = "Environment"
-    $T.CardTime       = "Time"
+        # Task Outputs & Alerts
+        $T.AdminRequired  = "Administrator privileges required. Relaunching..."
+        $T.NoAdapter      = "No online network adapter found."
+        $T.NoProbeAddress = "The selected adapter has no preferred IPv4 source address."
+        $T.AdapterChanged = "The measured adapter is no longer available. Run Auto DNS again."
+        $T.CliOneAction   = "Choose one action per command."
+        $T.DnsStatusHead  = "DNS STATUS"
+        $T.DnsStatusAuto  = "DHCP/Auto or no IPv4 DNS configured"
+        $T.CardAdapter    = "Adapter"
+        $T.CardStatus     = "Status"
+        $T.CardDns        = "DNS IPv4"
+        $T.CardTask       = "Auto DNS Task"
+        $T.CardRuntime    = "Environment"
+        $T.CardTime       = "Time"
 
-    $T.PingTestStart  = "Pinging 6 samples each. Lowest average will be set."
-    $T.PingTimeout    = "timeout / no ping samples"
-    $T.PingFailBoth   = "Both Google and Cloudflare timed out. DNS unmodified."
-    $T.DnsWin         = "{0} is faster: {1} ms vs {2} ms"
-    $T.DnsTie         = "Both providers tied at {0} ms. Keeping current DNS."
+        $T.PingTestStart  = "Pinging 6 samples each. Lowest average will be set."
+        $T.PingTimeout    = "timeout / no ping samples"
+        $T.PingFailBoth   = "Both Google and Cloudflare timed out. DNS unmodified."
+        $T.DnsWin         = "{0} is faster: {1} ms vs {2} ms"
+        $T.DnsTie         = "Both providers tied at {0} ms. Keeping current DNS."
 
-    $T.ApplyDns       = "Applying DNS configuration for: {0}"
-    $T.ApplyProvider  = "Provider"
-    $T.ApplyDone      = "DNS successfully updated and cache flushed."
-    $T.ResetDns       = "Resetting DNS configuration for: {0}"
-    $T.ResetDone      = "DNS successfully reset to DHCP/Auto and cache flushed."
+        $T.ApplyDns       = "Applying DNS configuration for: {0}"
+        $T.ApplyProvider  = "Provider"
+        $T.ApplyDone      = "DNS successfully updated and cache flushed."
+        $T.ResetDns       = "Resetting DNS configuration for: {0}"
+        $T.ResetDone      = "DNS successfully reset to DHCP/Auto and cache flushed."
 
-    $T.TaskCreated    = "Scheduled task created: {0} (delayed 30s at logon)"
-    $T.TaskNoTask     = "No scheduled Auto DNS task exists to remove."
-    $T.TaskRemoved    = "Scheduled task successfully removed: {0}"
+        $T.TaskCreated    = "Scheduled task created: {0} (delayed 30s at logon)"
+        $T.TaskNoTask     = "No scheduled Auto DNS task exists to remove."
+        $T.TaskRemoved    = "Scheduled task successfully removed: {0}"
 
-    $T.WinUtilWarn    = "WARNING: This will download and run winutil from GitHub."
-    $T.WinUtilSource  = "Source: https://github.com/ChrisTitusTech/winutil"
-    $T.ConfirmPrompt  = "Continue? Enter y to confirm (y/n)"
-    $T.ActionSkipped  = "Operation skipped."
-    $T.OpeningWinUtil = "Opening Chris Titus WinUtil..."
+        $T.WinUtilWarn    = "WARNING: This will download and run winutil from GitHub."
+        $T.WinUtilSource  = "Source: https://github.com/ChrisTitusTech/winutil"
+        $T.ConfirmPrompt  = "Continue? Enter y to confirm (y/n)"
+        $T.ActionSkipped  = "Operation skipped."
+        $T.OpeningWinUtil = "Opening Chris Titus WinUtil..."
 
-    $T.CleanRunHead   = "Cleaning: {0}"
-    $T.CleanFolderNotFound = "Folder not found: {0}"
-    $T.CleanSummary   = "CLEANUP SUMMARY: {0}"
-    $T.CleanFilesDel  = "Files deleted"
-    $T.CleanDirsDel   = "Folders deleted"
-    $T.CleanFilesLock = "Locked files"
-    $T.CleanDirsLock  = "Locked folders"
-    $T.NotMeasurable  = "cannot measure"
+        $T.CleanRunHead   = "Cleaning: {0}"
+        $T.CleanTarget    = "Target {0}/{1} - {2}"
+        $T.CleanScan      = "Scanning {0} | files checked {1} | folders checked {2} | files deleted {3} | {4}s"
+        $T.CleanScanError = "Could not scan this folder."
+        $T.CleanAccessDenied = "Could not scan this folder (access denied or unreadable)."
+        $T.CleanEmptyDirs = "Checking empty folders in {0} | remaining {1} | folders deleted {2} | {3}s"
+        $T.CleanNoPaths   = "No matching folder was found."
+        $T.CleanRunEnd    = "Finished processing {0} targets."
+        $T.CleanFolderNotFound = "Folder not found: {0}"
+        $T.CleanSummary   = "CLEANUP SUMMARY: {0}"
+        $T.CleanFilesChecked = "Files checked"
+        $T.CleanDirsChecked  = "Folders checked"
+        $T.CleanFilesPreserved = "Files kept by policy"
+        $T.CleanFilesDel  = "Files deleted"
+        $T.CleanDirsDel   = "Folders deleted"
+        $T.CleanFilesLock = "Files skipped due to errors"
+        $T.CleanDirsLock  = "Folders skipped due to errors"
+        $T.CleanGroupSummary = "Group totals: checked {0} files, {1} folders | deleted {2} files, {3} folders | kept {4} | skipped/errors {5} files, {6} folders | targets with warnings: {7}"
+        $T.NotMeasurable  = "cannot measure"
 
-    $T.CleanRecycleBin = "EMPTYING RECYCLE BIN"
-    $T.CleanBinDone   = "Recycle Bin successfully emptied."
-    $T.CleanBinEmpty  = "Recycle Bin is empty or some items are locked."
+        $T.CleanRecycleBin = "EMPTYING RECYCLE BIN"
+        $T.CleanBinDone   = "Recycle Bin successfully emptied."
+        $T.CleanBinEmpty  = "Recycle Bin is empty or some items are locked."
 
-    $T.DashHead       = "NETBOOST DASHBOARD"
+        $T.DashHead       = "NETBOOST DASHBOARD"
 
-    $T.CliCleanupTitle = "CLI CLEANUP CENTER"
-    $T.CliCleanupSafe = "SAFE CLEANUP"
-    $T.CliCleanupConfirmed = "CONFIRMATION REQUIRED"
-    $T.CliCleanupAdvanced = "ADVANCED CLEANUP"
-    $T.CliCleanupBack = "Back to main menu"
-    $T.CliCleanupScope = "Scope"
-    $T.CliCleanupRisk = "Risk"
-    $T.CliCleanupRetention = "Retention"
-    $T.CliCleanupRiskLow = "Low"
-    $T.CliCleanupRiskMedium = "Medium"
-    $T.CliCleanupRiskHigh = "High"
-    $T.CliCleanupRetentionPolicy = "Per-target safe policy"
-    $T.CliCleanupRetention24Hours = "Preserves files newer than 24 hours"
-    $T.CliCleanupRetention30Days = "Preserves .pf files newer than 30 days"
-    $T.CliCleanupNoAgeRule = "No age filter; target-specific supported action"
-    $T.CliCleanupYesPrompt = "Continue? Enter y to confirm (y/n)"
-    $T.CliCleanupAdvancedPrompt = "Type CONFIRM exactly to continue"
-    $T.CliCleanupFailed = "Cleanup action failed"
-    $T.CliCleanupAction1 = "User & Windows Temp files (>24 hours)"
-    $T.CliCleanupAction2 = "Game & Graphics caches"
-    $T.CliCleanupAction3 = "Basic Windows caches"
-    $T.CliCleanupAction4 = "Run recommended safe cleanup"
-    $T.CliCleanupAction5 = "Application crash dumps"
-    $T.CliCleanupAction6 = "Empty Recycle Bin"
-    $T.CliCleanupAction7 = "Windows Component Store (DISM)"
-    $T.CliCleanupAction8 = "Windows Update downloads"
-    $T.CliCleanupAction9 = "Old Windows Prefetch files (.pf >30 days)"
-    $T.CliCleanupDescription1 = "Deletes only User and Windows temporary files older than 24 hours."
-    $T.CliCleanupDescription2 = "Deletes rebuildable DirectX, NVIDIA, and discovered Steam shader caches."
-    $T.CliCleanupDescription3 = "Deletes thumbnails, INetCache, Delivery Optimization, Font Cache, and old Windows Error Reports."
-    $T.CliCleanupDescription4 = "Runs actions 1, 2, and 3 only; excludes Recycle Bin, crash dumps, and every advanced target."
-    $T.CliCleanupDescription5 = "Removes application crash evidence; keep it when diagnosing a crash."
-    $T.CliCleanupDescription6 = "Permanently removes the current contents of Windows Recycle Bin."
-    $T.CliCleanupDescription7 = "Uses DISM /StartComponentCleanup; ResetBase is never used."
-    $T.CliCleanupDescription8 = "Clears only SoftwareDistribution\Download and restores the original Windows Update service states."
-    $T.CliCleanupDescription9 = "Deletes only .pf files older than 30 days; ReadyBoot and Layout.ini are preserved."
-} else {
-    # Default: VI (Vietnamese without accents)
-    $T.HeaderSubtitle = "Mo nhanh: dashboard khong tu chay, chi xem khi ban chon muc 15."
-    $T.NetworkSec     = "Network / DNS"
-    $T.CleanupSec     = "Cleanup"
-    $T.ToolsSec       = "Tools"
-    $T.PromptChoice   = "Chon muc (Select option)"
-    $T.InvalidChoice  = "Lua chon khong hop le."
-    $T.InvalidArgument = "Tham so khong duoc ho tro: {0}"
-    $T.PressAnyKey    = "Nhan phim bat ky de quay lai menu..."
+        $T.CliCleanupTitle = "CLI CLEANUP CENTER"
+        $T.CliCleanupSafe = "SAFE CLEANUP"
+        $T.CliCleanupConfirmed = "CONFIRMATION REQUIRED"
+        $T.CliCleanupAdvanced = "ADVANCED CLEANUP"
+        $T.CliCleanupBack = "Back to main menu"
+        $T.CliCleanupScope = "Scope"
+        $T.CliCleanupRisk = "Risk"
+        $T.CliCleanupRetention = "Retention"
+        $T.CliCleanupRiskLow = "Low"
+        $T.CliCleanupRiskMedium = "Medium"
+        $T.CliCleanupRiskHigh = "High"
+        $T.CliCleanupRetentionPolicy = "Per-target safe policy"
+        $T.CliCleanupRetention24Hours = "Preserves files newer than 24 hours"
+        $T.CliCleanupRetention30Days = "Preserves .pf files newer than 30 days"
+        $T.CliCleanupNoAgeRule = "No age filter; target-specific supported action"
+        $T.CliCleanupYesPrompt = "Continue? Enter y to confirm (y/n)"
+        $T.CliCleanupAdvancedPrompt = "Type CONFIRM exactly to continue"
+        $T.CliCleanupFailed = "Cleanup action failed"
+        $T.CliCleanupAction1 = "User & Windows Temp files (>24 hours)"
+        $T.CliCleanupAction2 = "Game & Graphics caches"
+        $T.CliCleanupAction3 = "Basic Windows caches"
+        $T.CliCleanupAction4 = "Run recommended safe cleanup"
+        $T.CliCleanupAction5 = "Application crash dumps"
+        $T.CliCleanupAction6 = "Empty Recycle Bin"
+        $T.CliCleanupAction7 = "Windows Component Store (DISM)"
+        $T.CliCleanupAction8 = "Windows Update downloads"
+        $T.CliCleanupAction9 = "Old Windows Prefetch files (.pf >30 days)"
+        $T.CliCleanupDescription1 = "Deletes only User and Windows temporary files older than 24 hours."
+        $T.CliCleanupDescription2 = "Deletes rebuildable DirectX, NVIDIA, and discovered Steam shader caches."
+        $T.CliCleanupDescription3 = "Deletes thumbnails, INetCache, Delivery Optimization, Font Cache, and old Windows Error Reports."
+        $T.CliCleanupDescription4 = "Runs actions 1, 2, and 3 only; excludes Recycle Bin, crash dumps, and every advanced target."
+        $T.CliCleanupDescription5 = "Removes application crash evidence; keep it when diagnosing a crash."
+        $T.CliCleanupDescription6 = "Permanently removes the current contents of Windows Recycle Bin."
+        $T.CliCleanupDescription7 = "Uses DISM /StartComponentCleanup; ResetBase is never used."
+        $T.CliCleanupDescription8 = "Clears only SoftwareDistribution\Download and restores the original Windows Update service states."
+        $T.CliCleanupDescription9 = "Deletes only .pf files older than 30 days; ReadyBoot and Layout.ini are preserved."
 
-    # Menu Items
-    $T.Menu1  = "Auto chon DNS ping thap hon ngay bay gio"
-    $T.Menu2  = "Ep Google DNS (8.8.8.8 / 8.8.4.4)"
-    $T.Menu3  = "Ep Cloudflare DNS (1.1.1.1 / 1.0.0.1)"
-    $T.Menu4  = "Xem DNS hien tai"
-    $T.Menu5  = "Tao lich auto DNS khi dang nhap"
-    $T.Menu6  = "Xoa lich auto DNS"
-    $T.Menu7  = "Xoa bo nho dem DNS (Flush DNS)"
-    $T.Menu8  = "Dat lai DNS ve DHCP/Auto"
-    $T.Menu9  = "Mo Trung tam don dep CLI (An toan / Nang cao)"
-    $T.Menu10 = "Don tep tam Windows & Nguoi dung cu hon 24 gio"
-    $T.Menu11 = "Don dep bo nho dem Game & Do hoa"
-    $T.Menu12 = "Don cache Windows co ban"
-    $T.Menu13 = "Lam trong Thung rac (can xac nhan)"
-    $T.Menu14 = "Mo Chris Titus WinUtil"
-    $T.Menu15 = "Xem bang thong tin (Dashboard)"
-    $T.Menu16 = "Switch interface language to English"
-    $T.Menu18 = "Quan ly Mole CLI (cai / mo / cap nhat / go cai dat)"
-    $T.Menu19 = "Quan ly Win11Debloat (tai / mo / cap nhat / go)"
-    $T.Menu20 = "Kiem tra & toi uu bop nghen bang thong Windows"
-    $T.Menu21 = "Chuan bi choi CS2 (Windows / NVIDIA / Discord / khoi phuc)"
-    $T.Menu0  = "Thoat chuong trinh"
+        $T.UiResolvingAdapter   = "Scanning active network adapters..."
+        $T.UiLoadingDash        = "Collecting system, DNS, and task telemetry..."
+        $T.UiApplyingDns        = "Applying DNS settings to {0}..."
+        $T.UiResettingDns       = "Resetting DNS to DHCP/Auto on {0}..."
+        $T.UiCreatingTask       = "Registering Auto DNS scheduled task..."
+        $T.UiRemovingTask       = "Removing Auto DNS scheduled task..."
+        $T.UiFlushingDns        = "Flushing Windows DNS resolver cache..."
+        $T.UiCheckingThrottle   = "Scanning Windows network throttling settings..."
+        $T.UiOptimizingThrottle = "Applying network throughput optimizations..."
+        $T.UiRevertingThrottle  = "Restoring network settings from backup..."
+        $T.UiLaunchingWinUtil   = "Launching Chris Titus WinUtil..."
+        $T.UiStoppingServices   = "Temporarily pausing Windows Update services..."
+        $T.UiRestoringServices  = "Restoring Windows Update services..."
+        $T.UiCleaningDO         = "Cleaning Delivery Optimization cache..."
+        $T.UiRunningDism        = "Running DISM Component Store cleanup..."
+        $T.UiEmptyingBin        = "Emptying Windows Recycle Bin..."
+        $T.UiLanguageSwitched   = "Switched interface language to English."
+        $T.UiCleanupElapsed     = "Elapsed time"
+    } else {
+        # Default: VI (Vietnamese without accents)
+        $T.HeaderSubtitle = "Mo nhanh: dashboard khong tu chay, chi xem khi ban chon muc 15."
+        $T.NetworkSec     = "Network / DNS"
+        $T.CleanupSec     = "Cleanup"
+        $T.ToolsSec       = "Tools"
+        $T.PromptChoice   = "Chon muc (Select option)"
+        $T.InvalidChoice  = "Lua chon khong hop le."
+        $T.ActionFailed   = "Thao tac that bai"
+        $T.InvalidArgument = "Tham so khong duoc ho tro: {0}"
+        $T.PressAnyKey    = "Nhan phim bat ky de quay lai menu..."
 
-    # Task Outputs & Alerts
-    $T.AdminRequired  = "Can quyen Administrator cho tac vu nay. Dang mo lai..."
-    $T.NoAdapter      = "Khong tim thay adapter mang dang online."
-    $T.DnsStatusHead  = "TRANG THAI DNS (DNS STATUS)"
-    $T.DnsStatusAuto  = "DHCP/Auto hoac chua co IPv4 DNS"
-    $T.CardAdapter    = "Bo chuyen hop"
-    $T.CardStatus     = "Trang thai"
-    $T.CardDns        = "DNS IPv4"
-    $T.CardTask       = "Auto DNS Task"
-    $T.CardRuntime    = "Moi truong"
-    $T.CardTime       = "Thoi gian"
+        # Menu Items
+        $T.Menu1  = "Auto chon DNS ping thap hon ngay bay gio"
+        $T.Menu2  = "Ep Google DNS (8.8.8.8 / 8.8.4.4)"
+        $T.Menu3  = "Ep Cloudflare DNS (1.1.1.1 / 1.0.0.1)"
+        $T.Menu4  = "Xem DNS hien tai"
+        $T.Menu5  = "Tao lich auto DNS khi dang nhap"
+        $T.Menu6  = "Xoa lich auto DNS"
+        $T.Menu7  = "Xoa bo nho dem DNS (Flush DNS)"
+        $T.Menu8  = "Dat lai DNS ve DHCP/Auto"
+        $T.Menu9  = "Mo Trung tam don dep CLI (An toan / Nang cao)"
+        $T.Menu10 = "Don tep tam Windows & Nguoi dung cu hon 24 gio"
+        $T.Menu11 = "Don dep bo nho dem Game & Do hoa"
+        $T.Menu12 = "Don cache Windows co ban"
+        $T.Menu13 = "Lam trong Thung rac (can xac nhan)"
+        $T.Menu14 = "Mo Chris Titus WinUtil"
+        $T.Menu15 = "Xem bang thong tin (Dashboard)"
+        $T.Menu16 = "Switch interface language to English"
+        $T.Menu18 = "Quan ly Mole CLI (cai / mo / cap nhat / go cai dat)"
+        $T.Menu19 = "Quan ly Win11Debloat (tai / mo / cap nhat / go)"
+        $T.Menu20 = "Kiem tra & toi uu bop nghen bang thong Windows"
+        $T.Menu21 = "Chuan bi choi CS2 (Windows / NVIDIA / Discord / khoi phuc)"
+        $T.Menu0  = "Thoat chuong trinh"
 
-    $T.PingTestStart  = "Do ping 6 mau moi ben. Ben nao thap hon thi doi ngay."
-    $T.PingTimeout    = "timeout / khong co mau ping"
-    $T.PingFailBoth   = "Ca Google va Cloudflare deu khong ping duoc. Khong doi DNS."
-    $T.DnsWin         = "{0} thap hon: {1} ms vs {2} ms"
-    $T.DnsTie         = "Hai ben bang nhau o {0} ms. Giu DNS hien tai."
+        # Task Outputs & Alerts
+        $T.AdminRequired  = "Can quyen Administrator cho tac vu nay. Dang mo lai..."
+        $T.NoAdapter      = "Khong tim thay adapter mang dang online."
+        $T.NoProbeAddress = "Card mang da chon khong co dia chi IPv4 san sang de do."
+        $T.AdapterChanged = "Card mang vua do khong con kha dung. Hay chay lai Auto DNS."
+        $T.CliOneAction   = "Chi chon mot tac vu cho moi lenh."
+        $T.DnsStatusHead  = "TRANG THAI DNS (DNS STATUS)"
+        $T.DnsStatusAuto  = "DHCP/Auto hoac chua co IPv4 DNS"
+        $T.CardAdapter    = "Bo chuyen hop"
+        $T.CardStatus     = "Trang thai"
+        $T.CardDns        = "DNS IPv4"
+        $T.CardTask       = "Auto DNS Task"
+        $T.CardRuntime    = "Moi truong"
+        $T.CardTime       = "Thoi gian"
 
-    $T.ApplyDns       = "Ap dung cau hinh DNS cho: {0}"
-    $T.ApplyProvider  = "Nha cung cap"
-    $T.ApplyDone      = "Da doi DNS va flush DNS cache thanh cong."
-    $T.ResetDns       = "Dat lai DNS cho Adapter: {0}"
-    $T.ResetDone      = "Da reset DNS ve DHCP/Auto va flush DNS cache."
+        $T.PingTestStart  = "Do ping 6 mau moi ben. Ben nao thap hon thi doi ngay."
+        $T.PingTimeout    = "timeout / khong co mau ping"
+        $T.PingFailBoth   = "Ca Google va Cloudflare deu khong ping duoc. Khong doi DNS."
+        $T.DnsWin         = "{0} thap hon: {1} ms vs {2} ms"
+        $T.DnsTie         = "Hai ben bang nhau o {0} ms. Giu DNS hien tai."
 
-    $T.TaskCreated    = "Da tao lich: {0} (cho 30s sau logon de network san sang)"
-    $T.TaskNoTask     = "Chua co lich Auto DNS de xoa."
-    $T.TaskRemoved    = "Da xoa lich thanh cong: {0}"
+        $T.ApplyDns       = "Ap dung cau hinh DNS cho: {0}"
+        $T.ApplyProvider  = "Nha cung cap"
+        $T.ApplyDone      = "Da doi DNS va flush DNS cache thanh cong."
+        $T.ResetDns       = "Dat lai DNS cho Adapter: {0}"
+        $T.ResetDone      = "Da reset DNS ve DHCP/Auto va flush DNS cache."
 
-    $T.WinUtilWarn    = "CANH BAO: Lenh nay se tai va chay script tu GitHub (winutil)."
-    $T.WinUtilSource  = "Nguon: https://github.com/ChrisTitusTech/winutil"
-    $T.ConfirmPrompt  = "Tiep tuc? Nhap y de xac nhan (y/n)"
-    $T.ActionSkipped  = "Da huy thao tac."
-    $T.OpeningWinUtil = "Dang mo Chris Titus WinUtil..."
+        $T.TaskCreated    = "Da tao lich: {0} (cho 30s sau logon de network san sang)"
+        $T.TaskNoTask     = "Chua co lich Auto DNS de xoa."
+        $T.TaskRemoved    = "Da xoa lich thanh cong: {0}"
 
-    $T.CleanRunHead   = "Dang don dep: {0}"
-    $T.CleanFolderNotFound = "Khong tim thay thu muc: {0}"
-    $T.CleanSummary   = "TOM TAT: {0}"
-    $T.CleanFilesDel  = "Tep tin da xoa"
-    $T.CleanDirsDel   = "Thu muc da xoa"
-    $T.CleanFilesLock = "Tep tin bi khoa"
-    $T.CleanDirsLock  = "Thu muc bi khoa"
-    $T.NotMeasurable  = "khong do duoc"
+        $T.WinUtilWarn    = "CANH BAO: Lenh nay se tai va chay script tu GitHub (winutil)."
+        $T.WinUtilSource  = "Nguon: https://github.com/ChrisTitusTech/winutil"
+        $T.ConfirmPrompt  = "Tiep tuc? Nhap y de xac nhan (y/n)"
+        $T.ActionSkipped  = "Da huy thao tac."
+        $T.OpeningWinUtil = "Dang mo Chris Titus WinUtil..."
 
-    $T.CleanRecycleBin = "DON DEP THUNG RAC"
-    $T.CleanBinDone   = "Da don sach Recycle Bin."
-    $T.CleanBinEmpty  = "Recycle Bin trong hoac co muc dang bi khoa."
+        $T.CleanRunHead   = "Dang don dep: {0}"
+        $T.CleanTarget    = "Muc {0}/{1} - {2}"
+        $T.CleanScan      = "Dang quet {0} | da kiem tra {1} tep, {2} thu muc | da xoa {3} tep | {4}s"
+        $T.CleanScanError = "Khong the quet thu muc nay."
+        $T.CleanAccessDenied = "Khong the quet thu muc nay (khong co quyen doc hoac bi chan)."
+        $T.CleanEmptyDirs = "Dang kiem tra thu muc rong trong {0} | con {1} | da xoa {2} thu muc | {3}s"
+        $T.CleanNoPaths   = "Khong tim thay thu muc phu hop."
+        $T.CleanRunEnd    = "Da xu ly xong {0} muc."
+        $T.CleanFolderNotFound = "Khong tim thay thu muc: {0}"
+        $T.CleanSummary   = "TOM TAT: {0}"
+        $T.CleanFilesChecked = "Tep da kiem tra"
+        $T.CleanDirsChecked  = "Thu muc da kiem tra"
+        $T.CleanFilesPreserved = "Tep giu lai theo quy tac"
+        $T.CleanFilesDel  = "Tep tin da xoa"
+        $T.CleanDirsDel   = "Thu muc da xoa"
+        $T.CleanFilesLock = "Tep bo qua do loi"
+        $T.CleanDirsLock  = "Thu muc bo qua do loi"
+        $T.CleanGroupSummary = "Tong ket nhom: kiem tra {0} tep, {1} thu muc | xoa {2} tep, {3} thu muc | giu lai {4} | bo qua/loi {5} tep, {6} thu muc | muc co canh bao: {7}"
+        $T.NotMeasurable  = "khong do duoc"
 
-    $T.DashHead       = "BANG THONG TIN (NETBOOST DASHBOARD)"
+        $T.CleanRecycleBin = "DON DEP THUNG RAC"
+        $T.CleanBinDone   = "Da don sach Recycle Bin."
+        $T.CleanBinEmpty  = "Recycle Bin trong hoac co muc dang bi khoa."
 
-    $T.CliCleanupTitle = "TRUNG TAM DON DEP CLI"
-    $T.CliCleanupSafe = "DON DEP AN TOAN"
-    $T.CliCleanupConfirmed = "CAN XAC NHAN"
-    $T.CliCleanupAdvanced = "DON DEP NANG CAO"
-    $T.CliCleanupBack = "Quay lai menu chinh"
-    $T.CliCleanupScope = "Pham vi"
-    $T.CliCleanupRisk = "Muc do rui ro"
-    $T.CliCleanupRetention = "Quy tac luu giu"
-    $T.CliCleanupRiskLow = "Thap"
-    $T.CliCleanupRiskMedium = "Trung binh"
-    $T.CliCleanupRiskHigh = "Cao"
-    $T.CliCleanupRetentionPolicy = "Theo chinh sach an toan cua tung muc"
-    $T.CliCleanupRetention24Hours = "Giu lai tep moi hon 24 gio"
-    $T.CliCleanupRetention30Days = "Giu lai tep .pf moi hon 30 ngay"
-    $T.CliCleanupNoAgeRule = "Khong loc theo tuoi tep; dung tac vu Windows duoc ho tro"
-    $T.CliCleanupYesPrompt = "Tiep tuc? Nhap y de xac nhan (y/n)"
-    $T.CliCleanupAdvancedPrompt = "Nhap chinh xac CONFIRM de tiep tuc"
-    $T.CliCleanupFailed = "Tac vu don dep that bai"
-    $T.CliCleanupAction1 = "Tep tam Nguoi dung & Windows (>24 gio)"
-    $T.CliCleanupAction2 = "Cache Game & Do hoa"
-    $T.CliCleanupAction3 = "Cache Windows co ban"
-    $T.CliCleanupAction4 = "Chay nhom don dep an toan de xuat"
-    $T.CliCleanupAction5 = "Crash dumps cua ung dung"
-    $T.CliCleanupAction6 = "Lam trong Thung rac"
-    $T.CliCleanupAction7 = "Windows Component Store (DISM)"
-    $T.CliCleanupAction8 = "Windows Update downloads"
-    $T.CliCleanupAction9 = "Windows Prefetch cu (.pf >30 ngay)"
-    $T.CliCleanupDescription1 = "Chi xoa tep tam Nguoi dung va Windows cu hon 24 gio."
-    $T.CliCleanupDescription2 = "Xoa cache shader DirectX, NVIDIA va Steam da tim thay; Windows/Game co the tao lai."
-    $T.CliCleanupDescription3 = "Xoa thumbnail, INetCache, Delivery Optimization, Font Cache va bao cao loi Windows cu."
-    $T.CliCleanupDescription4 = "Chi chay muc 1, 2 va 3; khong gom Thung rac, crash dumps hay bat ky muc nang cao nao."
-    $T.CliCleanupDescription5 = "Xoa du lieu chan doan loi ung dung; nen giu lai khi dang dieu tra crash."
-    $T.CliCleanupDescription6 = "Xoa vinh vien noi dung hien tai trong Thung rac Windows."
-    $T.CliCleanupDescription7 = "Dung DISM /StartComponentCleanup; khong bao gio dung ResetBase."
-    $T.CliCleanupDescription8 = "Chi don SoftwareDistribution\Download va khoi phuc trang thai dich vu Windows Update ban dau."
-    $T.CliCleanupDescription9 = "Chi xoa tep .pf cu hon 30 ngay; giu nguyen ReadyBoot va Layout.ini."
+        $T.DashHead       = "BANG THONG TIN (NETBOOST DASHBOARD)"
+
+        $T.CliCleanupTitle = "TRUNG TAM DON DEP CLI"
+        $T.CliCleanupSafe = "DON DEP AN TOAN"
+        $T.CliCleanupConfirmed = "CAN XAC NHAN"
+        $T.CliCleanupAdvanced = "DON DEP NANG CAO"
+        $T.CliCleanupBack = "Quay lai menu chinh"
+        $T.CliCleanupScope = "Pham vi"
+        $T.CliCleanupRisk = "Muc do rui ro"
+        $T.CliCleanupRetention = "Quy tac luu giu"
+        $T.CliCleanupRiskLow = "Thap"
+        $T.CliCleanupRiskMedium = "Trung binh"
+        $T.CliCleanupRiskHigh = "Cao"
+        $T.CliCleanupRetentionPolicy = "Theo chinh sach an toan cua tung muc"
+        $T.CliCleanupRetention24Hours = "Giu lai tep moi hon 24 gio"
+        $T.CliCleanupRetention30Days = "Giu lai tep .pf moi hon 30 ngay"
+        $T.CliCleanupNoAgeRule = "Khong loc theo tuoi tep; dung tac vu Windows duoc ho tro"
+        $T.CliCleanupYesPrompt = "Tiep tuc? Nhap y de xac nhan (y/n)"
+        $T.CliCleanupAdvancedPrompt = "Nhap chinh xac CONFIRM de tiep tuc"
+        $T.CliCleanupFailed = "Tac vu don dep that bai"
+        $T.CliCleanupAction1 = "Tep tam Nguoi dung & Windows (>24 gio)"
+        $T.CliCleanupAction2 = "Cache Game & Do hoa"
+        $T.CliCleanupAction3 = "Cache Windows co ban"
+        $T.CliCleanupAction4 = "Chay nhom don dep an toan de xuat"
+        $T.CliCleanupAction5 = "Crash dumps cua ung dung"
+        $T.CliCleanupAction6 = "Lam trong Thung rac"
+        $T.CliCleanupAction7 = "Windows Component Store (DISM)"
+        $T.CliCleanupAction8 = "Windows Update downloads"
+        $T.CliCleanupAction9 = "Windows Prefetch cu (.pf >30 ngay)"
+        $T.CliCleanupDescription1 = "Chi xoa tep tam Nguoi dung va Windows cu hon 24 gio."
+        $T.CliCleanupDescription2 = "Xoa cache shader DirectX, NVIDIA va Steam da tim thay; Windows/Game co the tao lai."
+        $T.CliCleanupDescription3 = "Xoa thumbnail, INetCache, Delivery Optimization, Font Cache va bao cao loi Windows cu."
+        $T.CliCleanupDescription4 = "Chi chay muc 1, 2 va 3; khong gom Thung rac, crash dumps hay bat ky muc nang cao nao."
+        $T.CliCleanupDescription5 = "Xoa du lieu chan doan loi ung dung; nen giu lai khi dang dieu tra crash."
+        $T.CliCleanupDescription6 = "Xoa vinh vien noi dung hien tai trong Thung rac Windows."
+        $T.CliCleanupDescription7 = "Dung DISM /StartComponentCleanup; khong bao gio dung ResetBase."
+        $T.CliCleanupDescription8 = "Chi don SoftwareDistribution\Download va khoi phuc trang thai dich vu Windows Update ban dau."
+        $T.CliCleanupDescription9 = "Chi xoa tep .pf cu hon 30 ngay; giu nguyen ReadyBoot va Layout.ini."
+
+        $T.UiResolvingAdapter   = "Dang quet card mang dang hoat dong..."
+        $T.UiLoadingDash        = "Dang thu thap thong tin he thong va DNS..."
+        $T.UiApplyingDns        = "Dang ap dung DNS cho {0}..."
+        $T.UiResettingDns       = "Dang dat lai DNS ve DHCP/Auto cho {0}..."
+        $T.UiCreatingTask       = "Dang dang ky lich tu dong Auto DNS..."
+        $T.UiRemovingTask       = "Dang xoa lich tu dong Auto DNS..."
+        $T.UiFlushingDns        = "Dang xoa bo nho dem DNS Windows..."
+        $T.UiCheckingThrottle   = "Dang kiem tra cac thiet lap bop nghen mang..."
+        $T.UiOptimizingThrottle = "Dang ap dung toi uu bang thong mang..."
+        $T.UiRevertingThrottle  = "Dang khoi phuc cau hinh mang tu backup..."
+        $T.UiLaunchingWinUtil   = "Dang khoi chay Chris Titus WinUtil..."
+        $T.UiStoppingServices   = "Dang tam dung dich vu Windows Update..."
+        $T.UiRestoringServices  = "Dang khoi phuc trang thai dich vu Windows Update..."
+        $T.UiCleaningDO         = "Dang don cache Delivery Optimization..."
+        $T.UiRunningDism        = "Dang chay DISM don Component Store (co the mat vai phut)..."
+        $T.UiEmptyingBin        = "Dang lam trong Thung rac Windows..."
+        $T.UiLanguageSwitched   = "Da chuyen giao dien sang Tieng Viet."
+        $T.UiCleanupElapsed     = "Thoi gian xu ly"
+    }
 }
+Initialize-UiText
 
 $Providers = @{
     Google = @{
@@ -289,10 +364,12 @@ function Write-Line {
     Write-Host (Convert-UiText $Text) -ForegroundColor $Color
 }
 
+$script:NonAsciiRegex = [regex]::new('[^\x00-\x7F]', [Text.RegularExpressions.RegexOptions]::Compiled)
+
 function Convert-UiText {
     param([string]$Text)
 
-    if (-not $UseAsciiUi -or [string]::IsNullOrEmpty($Text)) {
+    if (-not $UseAsciiUi -or [string]::IsNullOrEmpty($Text) -or -not $script:NonAsciiRegex.IsMatch($Text)) {
         return $Text
     }
 
@@ -314,8 +391,11 @@ function Convert-UiText {
 function Read-UiInput {
     param([string]$Prompt)
 
+    Clear-UiInteractiveLine
     return Read-Host (Convert-UiText $Prompt)
 }
+
+. (Join-Path $PSScriptRoot 'NetBoost.Ui.ps1')
 
 function Get-UiIcon {
     param([string]$IconName)
@@ -389,6 +469,7 @@ function Write-MenuItem {
         [string]$IconName = ''
     )
 
+    Clear-UiInteractiveLine
     $icon = ''
     if ($UseFancyUi -and $IconName) {
         $icon = "$(Get-UiIcon $IconName) "
@@ -399,6 +480,12 @@ function Write-MenuItem {
         Write-Host ("{0,2}" -f $Number) -NoNewline -ForegroundColor White
         Write-Host "]  " -NoNewline -ForegroundColor Gray
         Write-Line "$icon$Text" $Color
+    } elseif (Test-NetBoostInteractiveConsole) {
+        $arrow = if (Test-NetBoostUnicodeConsole) { [string][char]0x203A } else { '>' }
+        Write-Host "  [" -NoNewline -ForegroundColor DarkGray
+        Write-Host ("{0,2}" -f $Number) -NoNewline -ForegroundColor White
+        Write-Host "] $arrow " -NoNewline -ForegroundColor DarkCyan
+        Write-Line $Text $Color
     } else {
         Write-Line ("  [{0,-2}] {1}" -f $Number, $Text) $Color
     }
@@ -410,6 +497,7 @@ function Write-UiHeader {
         [string]$IconName = ''
     )
 
+    Clear-UiInteractiveLine
     if ($UseFancyUi) {
         $icon = ''
         if ($IconName) {
@@ -418,6 +506,18 @@ function Write-UiHeader {
         Write-Line '════════════════════════════════════════════════════════════════════' Cyan
         Write-Line "  $icon$Title" White
         Write-Line '════════════════════════════════════════════════════════════════════' Cyan
+    } elseif (Test-NetBoostUnicodeConsole) {
+        $innerWidth = 66
+        $safeTitle = ConvertTo-UiSafeString $Title
+        if ($safeTitle.Length -gt ($innerWidth - 2)) {
+            $safeTitle = $safeTitle.Substring(0, $innerWidth - 5) + '...'
+        }
+        $top = ([char]0x256D) + ([string]::new([char]0x2500, $innerWidth + 2)) + ([char]0x256E)
+        $bot = ([char]0x2570) + ([string]::new([char]0x2500, $innerWidth + 2)) + ([char]0x256F)
+        $bar = [char]0x2502
+        Write-Line $top Cyan
+        Write-Line ("{0} {1,-$innerWidth} {0}" -f $bar, $safeTitle) White
+        Write-Line $bot Cyan
     } else {
         Write-Line '+--------------------------------------------------------------------+' Cyan
         Write-Line ("| {0,-66} |" -f $Title) White
@@ -450,7 +550,7 @@ function Write-Status {
         switch ($Type) {
             'Ok'       { $prefix = '[OK] '; $Color = [ConsoleColor]::Green }
             'Warning'  { $prefix = '[!] '; $Color = [ConsoleColor]::Yellow }
-            'Error'    { $prefix = '[LOI] '; $Color = [ConsoleColor]::Red }
+            'Error'    { $prefix = if ($Language -eq 'EN') { '[ERR] ' } else { '[LOI] ' }; $Color = [ConsoleColor]::Red }
             'Info'     { $prefix = '[INFO] '; $Color = [ConsoleColor]::Cyan }
             'Test'     { $prefix = '[TEST] '; $Color = [ConsoleColor]::Yellow }
             'Reset'    { $prefix = '[RESET] '; $Color = [ConsoleColor]::DarkCyan }
@@ -479,16 +579,31 @@ function Write-CardLine {
 }
 
 function Write-Header {
-    Clear-Host
+    Clear-UiInteractiveLine
+    try { Clear-Host } catch {}
     if ($UseFancyUi) {
         Write-Line '====================================================================' Cyan
         Write-Line '   🚀  N E T B O O S T   C O M M A N D   C E N T E R  🚀' White
         Write-Line '====================================================================' Cyan
         Write-Line "  💡 $($T.HeaderSubtitle)" DarkGray
         Write-Line ''
+    } elseif (Test-NetBoostUnicodeConsole) {
+        $innerWidth = 68
+        $top = ([char]0x256D) + ([string]::new([char]0x2500, $innerWidth)) + ([char]0x256E)
+        $bot = ([char]0x2570) + ([string]::new([char]0x2500, $innerWidth)) + ([char]0x256F)
+        $bar = [char]0x2502
+        $privBadge = if (Is-Admin) { 'Admin' } else { 'Standard' }
+        $metaLine = ('NETBOOST COMMAND CENTER v{0}' -f $AppVersion)
+        $pill = ('[{0} | {1}]' -f $Language, $privBadge)
+        $titleRow = ('  {0,-42}{1,22}  ' -f $metaLine, $pill)
+        Write-Line $top Cyan
+        Write-Line ("{0}{1,-$innerWidth}{0}" -f $bar, $titleRow) White
+        Write-Line $bot Cyan
+        Write-Line "  $($T.HeaderSubtitle)" DarkGray
+        Write-Line ''
     } else {
         Write-Line '+--------------------------------------------------------------------+' Cyan
-        Write-Line '|                         NETBOOST COMMAND CENTER                    |' White
+        Write-Line ("| NetBoost Command Center v{0,-12} [{1} | {2,-8}]               |" -f $AppVersion, $Language, $(if (Is-Admin) { 'Admin' } else { 'User' })) White
         Write-Line '+--------------------------------------------------------------------+' Cyan
         Write-Line "  $($T.HeaderSubtitle)" DarkGray
         Write-Line ''
@@ -497,6 +612,7 @@ function Write-Header {
 
 function Write-Section {
     param([string]$Title, [ConsoleColor]$Color)
+    Clear-UiInteractiveLine
     Write-Line ''
 
     $displayTitle = $Title
@@ -510,13 +626,22 @@ function Write-Section {
         elseif ($Title -match 'Cleanup') { $icon = "$(Get-UiIcon Cleanup) " }
         elseif ($Title -match 'Tools') { $icon = "$(Get-UiIcon Tools) " }
         Write-Line ("  $icon{0}" -f $displayTitle.ToUpperInvariant()) $Color
+    } elseif (Test-NetBoostUnicodeConsole) {
+        $accent = [string]::new([char]0x2500, 2)
+        $tailLen = [Math]::Max(4, 58 - $displayTitle.Length)
+        $tail = [string]::new([char]0x2500, $tailLen)
+        Write-Line ("  {0} {1} {2}" -f $accent, $displayTitle.ToUpperInvariant(), $tail) $Color
     } else {
         Write-Line ("  {0}" -f $displayTitle.ToUpperInvariant()) $Color
     }
 }
 
 function Pause-Back {
+    Clear-UiInteractiveLine
     Write-Line ''
+    if (Test-NetBoostInteractiveConsole) {
+        Write-UiDivider -Color DarkGray
+    }
     if ($UseFancyUi) {
         Write-Line "  💡 $($T.PressAnyKey)" Green
     } else {
@@ -524,6 +649,40 @@ function Pause-Back {
     }
     try { [void][Console]::ReadKey($true) }
     catch { Start-Sleep -Seconds 2 }
+}
+
+function ConvertTo-WindowsArgument {
+    param([AllowNull()][string]$Value)
+
+    if ($null -eq $Value) { $Value = '' }
+    if ($Value.Length -eq 0) { return '""' }
+    if ($Value -notmatch '[\s"]') { return $Value }
+
+    $sb = [Text.StringBuilder]::new($Value.Length + 2)
+    [void]$sb.Append('"')
+    $backslashes = 0
+    foreach ($ch in $Value.ToCharArray()) {
+        if ($ch -eq '\') {
+            $backslashes++
+            continue
+        }
+        if ($ch -eq '"') {
+            [void]$sb.Append('\', ($backslashes * 2) + 1)
+            [void]$sb.Append('"')
+            $backslashes = 0
+            continue
+        }
+        if ($backslashes -gt 0) {
+            [void]$sb.Append('\', $backslashes)
+            $backslashes = 0
+        }
+        [void]$sb.Append($ch)
+    }
+    if ($backslashes -gt 0) {
+        [void]$sb.Append('\', $backslashes * 2)
+    }
+    [void]$sb.Append('"')
+    return $sb.ToString()
 }
 
 function Is-Admin {
@@ -535,32 +694,101 @@ function Is-Admin {
 function Ensure-Admin {
     if (Is-Admin) { return }
     Write-Status Warning $T.AdminRequired
-    $quotedScript = '"{0}"' -f ($ScriptPath.Replace('"', '\"'))
-    $quotedArgs = $RawArgs | ForEach-Object { '"{0}"' -f ($_.Replace('"', '\"')) }
-    $fullArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $quotedScript) + @($quotedArgs)
-    Start-Process -FilePath 'powershell.exe' -ArgumentList ($fullArgs -join ' ') -WorkingDirectory $PSScriptRoot -Verb RunAs
-    exit 0
+    $powerShellExe = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+    $fullArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $ScriptPath) + @($RawArgs)
+    $encodedArgs = ($fullArgs | ForEach-Object { ConvertTo-WindowsArgument $_ }) -join ' '
+    $workDir = try { (Get-Location).Path } catch { $PSScriptRoot }
+    if ([string]::IsNullOrWhiteSpace($workDir)) { $workDir = $PSScriptRoot }
+    try {
+        $proc = Start-Process -FilePath $powerShellExe -ArgumentList $encodedArgs -WorkingDirectory $workDir -Verb RunAs -PassThru -Wait -ErrorAction Stop
+        if ($null -ne $proc) {
+            $code = $proc.ExitCode
+            $proc.Dispose()
+            exit $code
+        }
+        exit 0
+    } catch {
+        $ex = $_.Exception
+        while ($null -ne $ex) {
+            if ($ex -is [System.ComponentModel.Win32Exception] -and $ex.NativeErrorCode -eq 1223) {
+                exit 1223
+            }
+            $ex = $ex.InnerException
+        }
+        Write-Status Error $_.Exception.Message
+        exit 1
+    }
+}
+
+function Get-PreferredIpv4SourceAddress {
+    param([int]$InterfaceIndex)
+
+    return (Get-NetIPAddress -InterfaceIndex $InterfaceIndex -AddressFamily IPv4 -AddressState Preferred -ErrorAction SilentlyContinue |
+        Where-Object { -not $_.SkipAsSource } | Select-Object -First 1 -ExpandProperty IPAddress)
 }
 
 function Get-GameAdapter {
-    $route = Get-NetRoute -AddressFamily IPv4 -DestinationPrefix '0.0.0.0/0' -ErrorAction SilentlyContinue |
-        Where-Object { $_.NextHop -and $_.NextHop -ne '0.0.0.0' } |
-        Sort-Object RouteMetric, InterfaceMetric |
-        Select-Object -First 1
+    param([switch]$RequireIpv4Source)
 
-    if ($route) {
-        $adapter = Get-NetAdapter -InterfaceIndex $route.InterfaceIndex -ErrorAction SilentlyContinue
-        if ($adapter) {
-            return $adapter
+    $routes = Get-NetRoute -AddressFamily IPv4 -DestinationPrefix '0.0.0.0/0' -ErrorAction SilentlyContinue |
+        Where-Object { $_.State -ne 'Dead' -and $null -ne $_.InterfaceMetric } |
+        Sort-Object @{ Expression = { [long]$_.RouteMetric + [long]$_.InterfaceMetric } }, InterfaceIndex
+
+    $firstUpAdapter = $null
+    foreach ($route in $routes) {
+        $adapter = Get-NetAdapter -InterfaceIndex $route.InterfaceIndex -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($adapter -and $adapter.Status -eq 'Up') {
+            if (-not $RequireIpv4Source) {
+                return $adapter
+            }
+            if ($null -eq $firstUpAdapter) {
+                $firstUpAdapter = $adapter
+            }
+            if (Get-PreferredIpv4SourceAddress -InterfaceIndex $adapter.InterfaceIndex) {
+                return $adapter
+            }
         }
     }
 
-    return Get-NetAdapter -ErrorAction SilentlyContinue |
+    if ($null -ne $firstUpAdapter) {
+        return $firstUpAdapter
+    }
+
+    $candidates = @(Get-NetAdapter -ErrorAction SilentlyContinue |
         Where-Object {
             $_.Status -eq 'Up' -and
             $_.Name -notmatch 'Loopback|Bluetooth|VMware|Virtual|Hyper-V|TAP|Tailscale|WireGuard|VPN'
-        } |
-        Select-Object -First 1
+        })
+    if ($RequireIpv4Source) {
+        foreach ($candidate in $candidates) {
+            if (Get-PreferredIpv4SourceAddress -InterfaceIndex $candidate.InterfaceIndex) {
+                return $candidate
+            }
+        }
+    }
+    return ($candidates | Select-Object -First 1)
+}
+
+function Test-AutoDnsAdapterUnchanged {
+    param(
+        $Adapter,
+        [string]$SourceAddress = ''
+    )
+
+    if ($null -eq $Adapter) { return $false }
+    $live = Get-NetAdapter -InterfaceIndex $Adapter.InterfaceIndex -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not $live -or $live.Status -ne 'Up' -or $live.InterfaceGuid -ne $Adapter.InterfaceGuid) {
+        return $false
+    }
+    if (-not [string]::IsNullOrWhiteSpace($SourceAddress)) {
+        $currentIps = @(Get-NetIPAddress -InterfaceIndex $Adapter.InterfaceIndex -AddressFamily IPv4 -AddressState Preferred -ErrorAction SilentlyContinue |
+            Where-Object { -not $_.SkipAsSource } |
+            ForEach-Object { [string]$_.IPAddress })
+        if ($currentIps -notcontains $SourceAddress) {
+            return $false
+        }
+    }
+    return $true
 }
 
 function Get-CurrentDnsText {
@@ -575,7 +803,14 @@ function Get-CurrentDnsText {
 }
 
 function Show-DnsStatus {
-    $adapter = Get-GameAdapter
+    $act = Start-UiActivity -Label $T.UiResolvingAdapter -QuietWhenRedirected
+    try {
+        $adapter = Get-GameAdapter
+        $dnsValue = if ($adapter) { Get-CurrentDnsText -InterfaceIndex $adapter.InterfaceIndex } else { '' }
+    } finally {
+        Complete-UiActivity -Handle $act -Status Clear
+    }
+
     Write-UiHeader $T.DnsStatusHead 'Network'
 
     if (-not $adapter) {
@@ -586,42 +821,45 @@ function Show-DnsStatus {
     Write-CardLine 'Adapter' $T.CardAdapter ("{0} (Index {1})" -f $adapter.Name, $adapter.InterfaceIndex) White
     Write-CardLine 'Network' $T.CardStatus $adapter.Status White
 
-    $dnsValue = Get-CurrentDnsText -InterfaceIndex $adapter.InterfaceIndex
     if ($dnsValue -match 'DHCP') { $dnsValue = $T.DnsStatusAuto }
     Write-CardLine 'Dns' $T.CardDns $dnsValue Green
+    if (Test-NetBoostInteractiveConsole) { Write-UiDivider -Color DarkCyan }
 }
 
 function Test-AvgLatency {
     param(
         [string]$Label,
         [string]$Target,
-        [int]$Count = 6
+        [int]$Count = 6,
+        [Parameter(Mandatory)][ipaddress]$SourceAddress
     )
 
-    if ($UseFancyUi) {
-        Write-Host ("  $(Get-UiIcon Test) {0,-10} {1,-15} " -f $Label, $Target) -NoNewline -ForegroundColor Gray
-    } else {
+    if (-not ('NetBoost.Ipv4Probe' -as [type])) {
+        Add-Type -Path (Join-Path $PSScriptRoot '..\native\NetBoost.Ipv4Probe.cs') -ErrorAction Stop
+    }
+
+    $isInteractive = Test-NetBoostInteractiveConsole
+    if ($isInteractive) {
+        $probeAct = Start-UiActivity -Label ("{0} ({1})..." -f $Label, $Target) -Total $Count -QuietWhenRedirected
+        try {
+            $pingTimeoutLabel = $T.PingTimeout
+            $onSample = [Action[int, int, int]]{
+                param($idx, $tot, $rtt)
+                $sampleText = if ($rtt -ge 0) { '{0} ms' -f $rtt } else { $pingTimeoutLabel }
+                Update-UiActivity -Handle $probeAct -Current $idx -Total $tot -Label ("{0} ({1}) [{2}/{3}: {4}]" -f $Label, $Target, $idx, $tot, $sampleText)
+            }.GetNewClosure()
+            $samples = [NetBoost.Ipv4Probe]::Measure($SourceAddress, [ipaddress]$Target, $Count, $onSample)
+        } finally {
+            Complete-UiActivity -Handle $probeAct -Status Clear
+        }
         Write-Host ("  {0,-10} {1,-15} " -f $Label, $Target) -NoNewline -ForegroundColor Gray
-    }
-
-    $samples = @()
-    try {
-        $raw = @(Test-Connection -ComputerName $Target -Count $Count -ErrorAction SilentlyContinue)
-    } catch {
-        $raw = @()
-    }
-
-    foreach ($item in $raw) {
-        $latency = $null
-        if ($item.PSObject.Properties.Match('ResponseTime').Count -gt 0) {
-            $latency = $item.ResponseTime
-        } elseif ($item.PSObject.Properties.Match('Latency').Count -gt 0) {
-            $latency = $item.Latency
+    } else {
+        if ($UseFancyUi) {
+            Write-Host ("  $(Get-UiIcon Test) {0,-10} {1,-15} " -f $Label, $Target) -NoNewline -ForegroundColor Gray
+        } else {
+            Write-Host ("  {0,-10} {1,-15} " -f $Label, $Target) -NoNewline -ForegroundColor Gray
         }
-
-        if ($null -ne $latency) {
-            $samples += [double]$latency
-        }
+        $samples = [NetBoost.Ipv4Probe]::Measure($SourceAddress, [ipaddress]$Target, $Count)
     }
 
     if ($samples.Count -eq 0) {
@@ -659,12 +897,27 @@ function Test-AvgLatency {
 function Set-DnsProvider {
     param(
         [ValidateSet('Google', 'Cloudflare')]
-        [string]$ProviderName
+        [string]$ProviderName,
+        $Adapter,
+        [string]$SourceAddress = ''
     )
 
+    $script:LastDnsActionSucceeded = $false
     Ensure-Admin
-    $adapter = Get-GameAdapter
-    if (-not $adapter) {
+    if ($null -eq $Adapter) {
+        $scanAct = Start-UiActivity -Label $T.UiResolvingAdapter -QuietWhenRedirected
+        try {
+            $Adapter = Get-GameAdapter
+        } finally {
+            Complete-UiActivity -Handle $scanAct -Status Clear
+        }
+    } else {
+        if (-not (Test-AutoDnsAdapterUnchanged -Adapter $Adapter -SourceAddress $SourceAddress)) {
+            Write-Status Warning $T.AdapterChanged
+            return
+        }
+    }
+    if (-not $Adapter) {
         Write-Status Error $T.NoAdapter
         return
     }
@@ -673,25 +926,38 @@ function Set-DnsProvider {
     $servers = @($provider.Primary, $provider.Secondary)
 
     if ($UseFancyUi) {
-        Write-Status Reset ($T.ApplyDns -f $adapter.Name)
+        Write-Status Reset ($T.ApplyDns -f $Adapter.Name)
         Write-Line ("        ⚡ $($T.ApplyProvider): {0}" -f $provider.Label) White
         Write-Line ("        🌐 DNS           : {0}" -f ($servers -join ', ')) White
     } else {
         Write-Line ''
-        Write-Line ("[APPLY] Adapter : {0}" -f $adapter.Name) Cyan
+        Write-Line ("[APPLY] Adapter : {0}" -f $Adapter.Name) Cyan
         Write-Line ("        Provider: {0}" -f $provider.Label) White
         Write-Line ("        DNS     : {0}" -f ($servers -join ', ')) White
     }
 
-    Set-DnsClientServerAddress -InterfaceIndex $adapter.InterfaceIndex -ServerAddresses $servers -ErrorAction Stop
-    Clear-DnsClientCache -ErrorAction SilentlyContinue
+    $applyAct = Start-UiActivity -Label ($T.UiApplyingDns -f $Adapter.Name) -QuietWhenRedirected
+    try {
+        Set-DnsClientServerAddress -InterfaceIndex $Adapter.InterfaceIndex -ServerAddresses $servers -ErrorAction Stop
+        Clear-DnsClientCache -ErrorAction SilentlyContinue
+        $script:LastDnsActionSucceeded = $true
+    } finally {
+        Complete-UiActivity -Handle $applyAct -Status Clear
+    }
 
-    Write-Status Ok $T.ApplyDone
+    $doneMsg = if (Test-NetBoostInteractiveConsole) { '{0} ({1})' -f $T.ApplyDone, (Format-UiElapsed $applyAct.Stopwatch.Elapsed.TotalSeconds) } else { $T.ApplyDone }
+    Write-Status Ok $doneMsg
 }
 
 function Reset-DnsToAuto {
+    $script:LastDnsActionSucceeded = $false
     Ensure-Admin
-    $adapter = Get-GameAdapter
+    $scanAct = Start-UiActivity -Label $T.UiResolvingAdapter -QuietWhenRedirected
+    try {
+        $adapter = Get-GameAdapter
+    } finally {
+        Complete-UiActivity -Handle $scanAct -Status Clear
+    }
     if (-not $adapter) {
         Write-Status Error $T.NoAdapter
         return
@@ -704,14 +970,31 @@ function Reset-DnsToAuto {
         Write-Line ('[RESET] Adapter: {0}' -f $adapter.Name) Cyan
     }
 
-    Set-DnsClientServerAddress -InterfaceIndex $adapter.InterfaceIndex -ResetServerAddresses -ErrorAction Stop
-    Clear-DnsClientCache -ErrorAction SilentlyContinue
-    Write-Status Ok $T.ResetDone
+    $resetAct = Start-UiActivity -Label ($T.UiResettingDns -f $adapter.Name) -QuietWhenRedirected
+    try {
+        Set-DnsClientServerAddress -InterfaceIndex $adapter.InterfaceIndex -ResetServerAddresses -ErrorAction Stop
+        Clear-DnsClientCache -ErrorAction SilentlyContinue
+        $script:LastDnsActionSucceeded = $true
+    } finally {
+        Complete-UiActivity -Handle $resetAct -Status Clear
+    }
+
+    $doneMsg = if (Test-NetBoostInteractiveConsole) { '{0} ({1})' -f $T.ResetDone, (Format-UiElapsed $resetAct.Stopwatch.Elapsed.TotalSeconds) } else { $T.ResetDone }
+    Write-Status Ok $doneMsg
 }
 
 function Invoke-AutoDns {
+    $script:LastDnsActionSucceeded = $false
     Ensure-Admin
-    $adapter = Get-GameAdapter
+    $scanAct = Start-UiActivity -Label $T.UiResolvingAdapter -QuietWhenRedirected
+    try {
+        $adapter = Get-GameAdapter -RequireIpv4Source
+        $dnsVal = if ($adapter) { Get-CurrentDnsText -InterfaceIndex $adapter.InterfaceIndex } else { '' }
+        $source = if ($adapter) { Get-PreferredIpv4SourceAddress -InterfaceIndex $adapter.InterfaceIndex } else { $null }
+    } finally {
+        Complete-UiActivity -Handle $scanAct -Status Clear
+    }
+
     if (-not $adapter) {
         Write-Status Error $T.NoAdapter
         return
@@ -720,14 +1003,23 @@ function Invoke-AutoDns {
     Write-UiHeader $T.Menu1 'AutoDns'
     Write-CardLine 'Adapter' $T.CardAdapter ("{0} (Index {1})" -f $adapter.Name, $adapter.InterfaceIndex) White
 
-    $dnsVal = Get-CurrentDnsText -InterfaceIndex $adapter.InterfaceIndex
     if ($dnsVal -match 'DHCP') { $dnsVal = $T.DnsStatusAuto }
     Write-CardLine 'Dns' $T.CardDns $dnsVal White
     Write-Line ''
     Write-Status Test $T.PingTestStart
 
-    $google = Test-AvgLatency -Label 'Google' -Target $Providers.Google.Primary
-    $cloudflare = Test-AvgLatency -Label 'Cloudflare' -Target $Providers.Cloudflare.Primary
+    if (-not $source) {
+        Write-Status Warning $T.NoProbeAddress
+        return
+    }
+    $google = Test-AvgLatency -Label 'Google' -Target $Providers.Google.Primary -SourceAddress $source
+    $cloudflare = Test-AvgLatency -Label 'Cloudflare' -Target $Providers.Cloudflare.Primary -SourceAddress $source
+
+    if (-not (Test-AutoDnsAdapterUnchanged -Adapter $adapter -SourceAddress ([string]$source))) {
+        Write-Line ''
+        Write-Status Warning $T.AdapterChanged
+        return
+    }
 
     if ([double]::IsPositiveInfinity($google.Average) -and [double]::IsPositiveInfinity($cloudflare.Average)) {
         Write-Line ''
@@ -735,49 +1027,85 @@ function Invoke-AutoDns {
         return
     }
 
+    if (Test-NetBoostInteractiveConsole) {
+        $finiteVals = @($google.Average, $cloudflare.Average | Where-Object { -not [double]::IsPositiveInfinity($_) })
+        if ($finiteVals.Count -gt 0) {
+            $maxVal = ($finiteVals | Measure-Object -Maximum).Maximum
+            Write-Line ''
+            Write-UiComparisonBar -Label 'Google' -ValueMs $google.Average -MaxMs $maxVal -Highlight ($google.Average -le $cloudflare.Average)
+            Write-UiComparisonBar -Label 'Cloudflare' -ValueMs $cloudflare.Average -MaxMs $maxVal -Highlight ($cloudflare.Average -le $google.Average)
+        }
+    }
+
     Write-Line ''
     if ($google.Average -lt $cloudflare.Average) {
         Write-Status Ok ($T.DnsWin -f 'Google', $google.Average, $cloudflare.Average)
-        Set-DnsProvider -ProviderName Google
+        Set-DnsProvider -ProviderName Google -Adapter $adapter -SourceAddress ([string]$source)
     } elseif ($cloudflare.Average -lt $google.Average) {
         Write-Status Ok ($T.DnsWin -f 'Cloudflare', $cloudflare.Average, $google.Average)
-        Set-DnsProvider -ProviderName Cloudflare
+        Set-DnsProvider -ProviderName Cloudflare -Adapter $adapter -SourceAddress ([string]$source)
     } else {
+        $script:LastDnsActionSucceeded = $true
         Write-Status Warning ($T.DnsTie -f $google.Average)
     }
 }
 
 function Install-AutoDnsTask {
     Ensure-Admin
-    $taskScriptPath = $ScriptPath.Replace('"', '\"')
-    $langParam = if ($Language -eq 'EN') { ' -Lang EN' } else { '' }
-    $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument ('-NoProfile -ExecutionPolicy Bypass -File "{0}" -AutoDns{1}' -f $taskScriptPath, $langParam)
-    $trigger = New-ScheduledTaskTrigger -AtLogOn
-    $trigger.Delay = 'PT30S'
-    $userId = [Security.Principal.WindowsIdentity]::GetCurrent().Name
-    $principal = New-ScheduledTaskPrincipal -UserId $userId -RunLevel Highest
-    $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
+    $act = Start-UiActivity -Label $T.UiCreatingTask -QuietWhenRedirected
+    try {
+        $powerShellExe = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+        $taskScriptArg = ConvertTo-WindowsArgument $ScriptPath
+        $langParam = if ($Language -eq 'EN') { ' -Lang EN' } else { '' }
+        $action = New-ScheduledTaskAction -Execute $powerShellExe -Argument ('-NoProfile -ExecutionPolicy Bypass -File {0} -AutoDns{1}' -f $taskScriptArg, $langParam)
+        $trigger = New-ScheduledTaskTrigger -AtLogOn
+        $trigger.Delay = 'PT30S'
+        $userId = [Security.Principal.WindowsIdentity]::GetCurrent().Name
+        $principal = New-ScheduledTaskPrincipal -UserId $userId -RunLevel Highest
+        $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
 
-    Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force | Out-Null
+        Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force -ErrorAction Stop | Out-Null
+    } finally {
+        Complete-UiActivity -Handle $act -Status Clear
+    }
     Write-Status Ok ($T.TaskCreated -f $TaskName)
 }
 
 function Remove-AutoDnsTask {
     Ensure-Admin
-    $task = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
+    $act = Start-UiActivity -Label $T.UiRemovingTask -QuietWhenRedirected
+    try {
+        $task = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
+        if ($task) {
+            Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false -ErrorAction Stop
+        }
+    } finally {
+        Complete-UiActivity -Handle $act -Status Clear
+    }
     if (-not $task) {
         Write-Status Warning $T.TaskNoTask
         return
     }
 
-    Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false
     Write-Status Ok ($T.TaskRemoved -f $TaskName)
 }
 
 function Flush-Dns {
     Ensure-Admin
-    Clear-DnsClientCache -ErrorAction SilentlyContinue
-    ipconfig /flushdns | Out-Host
+    $act = Start-UiActivity -Label $T.UiFlushingDns -QuietWhenRedirected
+    try {
+        Clear-DnsClientCache -ErrorAction SilentlyContinue
+        $flushOutput = (& ipconfig /flushdns 2>&1 | Out-String).Trim()
+        if ($LASTEXITCODE -ne 0) {
+            throw "ipconfig /flushdns failed with exit code $LASTEXITCODE."
+        }
+    } finally {
+        Complete-UiActivity -Handle $act -Status Clear
+    }
+    if ($flushOutput) { Write-Line $flushOutput Gray }
+    if (Test-NetBoostInteractiveConsole) {
+        Write-Status Ok ('{0} ({1})' -f $T.UiFlushingDns.TrimEnd('.'), (Format-UiElapsed $act.Stopwatch.Elapsed.TotalSeconds))
+    }
 }
 
 function Open-ChrisTitus {
@@ -791,8 +1119,14 @@ function Open-ChrisTitus {
         return
     }
 
-    Write-Status Info $T.OpeningWinUtil
-    Start-Process powershell.exe -ArgumentList '-NoProfile -ExecutionPolicy Bypass -Command "irm https://christitus.com/win | iex"' -Verb RunAs
+    $act = Start-UiActivity -Label $T.UiLaunchingWinUtil -QuietWhenRedirected
+    try {
+        $powerShellExe = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+        Start-Process -FilePath $powerShellExe -ArgumentList '-NoProfile -ExecutionPolicy Bypass -Command "[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12; irm https://christitus.com/win | iex"' -Verb RunAs -ErrorAction Stop
+    } finally {
+        Complete-UiActivity -Handle $act -Status Clear
+    }
+    Write-Status Ok $T.OpeningWinUtil
 }
 
 function Get-NormalizedCleanupPath {
@@ -803,12 +1137,45 @@ function Get-NormalizedCleanupPath {
     }
 
     try {
-        $fullPath = [IO.Path]::GetFullPath([Environment]::ExpandEnvironmentVariables($Path))
-        return $fullPath.TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar)
+        # Callers pass filesystem paths. A percent sign in a real filename is literal.
+        $fullPath = [IO.Path]::GetFullPath($Path)
+        $root = [IO.Path]::GetPathRoot($fullPath)
+        if ($fullPath.Length -le $root.Length) { return $root }
+        return $fullPath.TrimEnd('\', '/')
     } catch {
         return $null
     }
 }
+
+function Test-CleanupPhysicalDirectory {
+    param(
+        [IO.DirectoryInfo]$Directory,
+        [string]$StopAtRoot = '',
+        [switch]$StopRootNormalized
+    )
+
+    try {
+        $stopNormalized = if ([string]::IsNullOrWhiteSpace($StopAtRoot)) {
+            ''
+        } elseif ($StopRootNormalized) {
+            $StopAtRoot
+        } else {
+            Get-NormalizedCleanupPath -Path $StopAtRoot
+        }
+        while ($null -ne $Directory) {
+            $full = $Directory.FullName.TrimEnd('\', '/')
+            if ($full.Length -eq 2 -and $full[1] -eq ':') { $full += '\' }
+            $attrs = [int][IO.File]::GetAttributes($Directory.FullName)
+            if ($attrs -eq -1 -or ($attrs -band [int][IO.FileAttributes]::ReparsePoint) -ne 0) { return $false }
+            if ($stopNormalized -and [string]::Equals($full, $stopNormalized, [StringComparison]::OrdinalIgnoreCase)) {
+                return $true
+            }
+            $Directory = $Directory.Parent
+        }
+        return [string]::IsNullOrEmpty($StopAtRoot)
+    } catch { return $false }
+}
+$script:DefaultTestCleanupPhysicalDirectory = (Get-Command Test-CleanupPhysicalDirectory).ScriptBlock
 
 function Test-SafeCleanupRoot {
     param([string]$Path)
@@ -818,12 +1185,7 @@ function Test-SafeCleanupRoot {
         return $false
     }
 
-    try {
-        $rootItem = Get-Item -LiteralPath $fullPath -Force -ErrorAction Stop
-        if (($rootItem.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
-            return $false
-        }
-    } catch {
+    if (-not (Test-CleanupPhysicalDirectory ([IO.DirectoryInfo]::new($fullPath)))) {
         return $false
     }
 
@@ -862,21 +1224,14 @@ function Test-CleanupCandidatePath {
     }
 
     try {
-        $candidateItem = Get-Item -LiteralPath $normalizedCandidate -Force -ErrorAction Stop
-        $current = if ($candidateItem.PSIsContainer) { $candidateItem } else { $candidateItem.Directory }
-        while ($null -ne $current -and
-            -not [string]::Equals($current.FullName.TrimEnd('\'), $normalizedRoot, [StringComparison]::OrdinalIgnoreCase)) {
-            if (($current.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
-                return $false
-            }
-            $current = $current.Parent
-        }
+        $attrs = [int][IO.File]::GetAttributes($normalizedCandidate)
+        if ($attrs -eq -1 -or ($attrs -band [int][IO.FileAttributes]::ReparsePoint) -ne 0) { return $false }
+        return (Test-CleanupPhysicalDirectory ([IO.Directory]::GetParent($normalizedCandidate)))
     } catch {
         return $false
     }
-
-    return $true
 }
+$script:DefaultTestCleanupCandidatePath = (Get-Command Test-CleanupCandidatePath).ScriptBlock
 
 function Test-CleanupFileEligible {
     param(
@@ -887,38 +1242,45 @@ function Test-CleanupFileEligible {
         [string[]]$ExcludePathSegments = @()
     )
 
-    if ($null -eq $FileInfo -or
-        ($FileInfo.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0 -or
-        -not (Test-CleanupCandidatePath -Root $Root -Candidate $FileInfo.FullName)) {
+    if ($null -eq $FileInfo) { return $false }
+    $attrs = [int]$FileInfo.Attributes
+    if ($attrs -eq -1 -or ($attrs -band [int][IO.FileAttributes]::ReparsePoint) -ne 0) {
         return $false
     }
 
-    if ($MinAgeMinutes -gt 0 -and $FileInfo.LastWriteTime -ge (Get-Date).AddMinutes(-$MinAgeMinutes)) {
+    if ($MinAgeMinutes -gt 0 -and $FileInfo.LastWriteTimeUtc -ge [datetime]::UtcNow.AddMinutes(-$MinAgeMinutes)) {
         return $false
     }
 
-    $normalizedRoot = Get-NormalizedCleanupPath -Path $Root
-    $relativePath = $FileInfo.FullName.Substring($normalizedRoot.Length).TrimStart('\', '/')
-    $pathSegments = @($relativePath -split '[\\/]+' | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
-    foreach ($excludedSegment in @($ExcludePathSegments)) {
-        if (-not [string]::IsNullOrWhiteSpace($excludedSegment) -and $pathSegments -contains $excludedSegment) {
-            return $false
+    if (-not ($IncludePatterns.Count -eq 1 -and $IncludePatterns[0] -eq '*')) {
+        $patterns = @($IncludePatterns | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+        if ($patterns.Count -gt 0) {
+            $matched = $false
+            foreach ($pattern in $patterns) {
+                if ($FileInfo.Name -like $pattern) {
+                    $matched = $true
+                    break
+                }
+            }
+            if (-not $matched) { return $false }
         }
     }
 
-    $patterns = @($IncludePatterns | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
-    if ($patterns.Count -eq 0) {
-        $patterns = @('*')
-    }
-
-    foreach ($pattern in $patterns) {
-        if ($FileInfo.Name -like $pattern) {
-            return $true
+    if ($ExcludePathSegments.Count -gt 0) {
+        $normalizedRoot = Get-NormalizedCleanupPath -Path $Root
+        if (-not [string]::IsNullOrWhiteSpace($normalizedRoot) -and
+            $FileInfo.FullName.StartsWith($normalizedRoot, [StringComparison]::OrdinalIgnoreCase)) {
+            $pathSegments = $FileInfo.FullName.Substring($normalizedRoot.Length) -split '[\\/]+'
+            foreach ($excludedSegment in $ExcludePathSegments) {
+                if ($excludedSegment -and $pathSegments -contains $excludedSegment) { return $false }
+            }
         }
     }
 
-    return $false
+    if (-not (Test-CleanupCandidatePath -Root $Root -Candidate $FileInfo.FullName)) { return $false }
+    return $true
 }
+$script:DefaultTestCleanupFileEligible = (Get-Command Test-CleanupFileEligible).ScriptBlock
 
 function Remove-FolderContents {
     param(
@@ -934,13 +1296,44 @@ function Remove-FolderContents {
     $dirsDeleted = 0
     $filesFailed = 0
     $dirsFailed = 0
+    $filesPreserved = 0
 
     Write-UiHeader ($T.CleanRunHead -f $Label) 'Cleanup'
     Write-CleanupEvent -Level INFO -TargetId $TargetId -TargetLabel $Label -Path $Path -Message 'Starting cleanup target'
 
-    if (-not (Test-Path -LiteralPath $Path)) {
-        Write-Status Warning ($T.CleanFolderNotFound -f $Path)
+    $rootExists = $false
+    try {
+        $rootExists = Test-Path -LiteralPath $Path -ErrorAction Stop
+    } catch [System.UnauthorizedAccessException] {
+        $dirsFailed = 1
+        Write-Status Warning (Format-CleanupErrorMessage -Message $_.Exception.Message -Path $Path)
+        Write-CleanupEvent -Level WARN -TargetId $TargetId -TargetLabel $Label -Path $Path -Message $T.CleanAccessDenied
+        Write-CleanupEvent -Level SUMMARY -TargetId $TargetId -TargetLabel $Label -Path $Path -Message ("FilesDeleted=0;DirsDeleted=0;SkippedOrFailedFiles=0;SkippedOrFailedDirs=1;FilesChecked=0;DirsChecked=1;ElapsedMs=0;PreservedFiles=0")
+        if ($null -ne $script:CleanupRunStats) {
+            $script:CleanupRunStats.DirsChecked += 1
+            $script:CleanupRunStats.DirsFailed += 1
+        }
+        return
+    }
+
+    if (-not $rootExists) {
+        Write-Status Warning ($T.CleanFolderNotFound -f (Format-CleanupLogPath $Path))
         Write-CleanupEvent -Level WARN -TargetId $TargetId -TargetLabel $Label -Path $Path -Message 'Cleanup folder not found'
+        return
+    }
+
+    $normalizedRoot = Get-NormalizedCleanupPath -Path $Path
+    try {
+        $null = [IO.File]::GetAttributes($normalizedRoot)
+    } catch [System.UnauthorizedAccessException] {
+        $dirsFailed = 1
+        Write-Status Warning (Format-CleanupErrorMessage -Message $_.Exception.Message -Path $Path)
+        Write-CleanupEvent -Level WARN -TargetId $TargetId -TargetLabel $Label -Path $Path -Message $T.CleanAccessDenied
+        Write-CleanupEvent -Level SUMMARY -TargetId $TargetId -TargetLabel $Label -Path $Path -Message ("FilesDeleted=0;DirsDeleted=0;SkippedOrFailedFiles=0;SkippedOrFailedDirs=1;FilesChecked=0;DirsChecked=1;ElapsedMs=0;PreservedFiles=0")
+        if ($null -ne $script:CleanupRunStats) {
+            $script:CleanupRunStats.DirsChecked += 1
+            $script:CleanupRunStats.DirsFailed += 1
+        }
         return
     }
 
@@ -951,75 +1344,218 @@ function Remove-FolderContents {
     }
 
     Ensure-Admin
-    $normalizedRoot = Get-NormalizedCleanupPath -Path $Path
 
-    $files = Get-ChildItem -LiteralPath $Path -Force -File -Recurse -ErrorAction SilentlyContinue |
-        Where-Object { Test-CleanupFileEligible -FileInfo $_ -Root $normalizedRoot -MinAgeMinutes $MinAgeMinutes -IncludePatterns $IncludePatterns -ExcludePathSegments $ExcludePathSegments }
-    foreach ($file in $files) {
-        try {
-            $bytes = [int64]$file.Length
-            Remove-Item -LiteralPath $file.FullName -Force -ErrorAction Stop
-            $filesDeleted++
-            Write-CleanupEvent -Level DELETE_OK -TargetId $TargetId -TargetLabel $Label -Path $file.FullName -Bytes $bytes -Message 'Deleted file'
-        } catch {
-            if (Test-CleanupLockedError -ErrorRecord $_) {
-                $filesFailed++
-                Write-CleanupEvent -Level SKIP_LOCKED -TargetId $TargetId -TargetLabel $Label -Path $file.FullName -Bytes ([int64]$file.Length) -Message $_.Exception.Message
-            } else {
-                $filesFailed++
-                Write-CleanupEvent -Level ERROR -ItemEvent -TargetId $TargetId -TargetLabel $Label -Path $file.FullName -Bytes ([int64]$file.Length) -Message $_.Exception.Message
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    $heartbeat = [Diagnostics.Stopwatch]::StartNew()
+    $filesChecked = 0
+    $dirsChecked = 0
+    $isInteractive = Test-NetBoostInteractiveConsole
+    $scanHeartbeatMs = if ($isInteractive) { 120 } else { 1000 }
+    $scanTick = 0
+    $showScan = {
+        $scanLine = ($T.CleanScan -f $Label, $filesChecked, $dirsChecked, $filesDeleted, [int]$timer.Elapsed.TotalSeconds)
+        if ($isInteractive) {
+            Invoke-UiInteractiveScanTick -Text $scanLine -Tick $scanTick
+            $scanTick++
+        } else {
+            Write-Line $scanLine Cyan
+        }
+        $heartbeat.Restart()
+    }
+    & $showScan
+
+    if (-not ('NetBoost.CleanupDirectory' -as [type])) {
+        Add-Type -Path (Join-Path $PSScriptRoot '..\native\NetBoost.CleanupDirectory.cs') -ErrorAction Stop
+    }
+    $cleanupDirectory = [NetBoost.CleanupDirectory]::new($normalizedRoot)
+    try {
+        $pending = [Collections.Generic.Stack[IO.DirectoryInfo]]::new()
+        $emptyCandidates = [Collections.Generic.Stack[string]]::new()
+        $removeEmptyDirs = $IncludePatterns.Count -eq 1 -and $IncludePatterns[0] -eq '*'
+        $reparseFlag = [int][IO.FileAttributes]::ReparsePoint
+        $ageCutoffUtc = if ($MinAgeMinutes -gt 0) { [datetime]::UtcNow.AddMinutes(-$MinAgeMinutes) } else { [datetime]::MaxValue }
+        $hasIncludeFilter = -not $removeEmptyDirs
+        $effectivePatterns = if ($hasIncludeFilter) { @($IncludePatterns | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }) } else { @() }
+        $hasExclusions = $ExcludePathSegments.Count -gt 0
+        $effectiveExclusions = if ($hasExclusions) { @($ExcludePathSegments | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }) } else { @() }
+        $useFastEligibility =
+            [object]::ReferenceEquals((Get-Command Test-CleanupFileEligible).ScriptBlock, $script:DefaultTestCleanupFileEligible) -and
+            [object]::ReferenceEquals((Get-Command Test-CleanupCandidatePath).ScriptBlock, $script:DefaultTestCleanupCandidatePath) -and
+            [object]::ReferenceEquals((Get-Command Test-CleanupPhysicalDirectory).ScriptBlock, $script:DefaultTestCleanupPhysicalDirectory)
+        $pending.Push([IO.DirectoryInfo]::new($normalizedRoot))
+        while ($pending.Count) {
+            $directory = $pending.Pop()
+            if ($heartbeat.ElapsedMilliseconds -ge $scanHeartbeatMs) { & $showScan }
+            try {
+                $dirAttrs = [int][IO.File]::GetAttributes($directory.FullName)
+            } catch [System.IO.DirectoryNotFoundException], [System.IO.FileNotFoundException] {
+                continue
+            } catch [System.UnauthorizedAccessException], [System.IO.IOException] {
+                $dirsChecked++
+                $dirsFailed++
+                Write-CleanupEvent -Level WARN -TargetId $TargetId -TargetLabel $Label -Path $directory.FullName -Message $T.CleanAccessDenied
+                continue
+            }
+            if ($dirAttrs -eq -1 -or ($dirAttrs -band $reparseFlag) -ne 0) { continue }
+            if ($directory.FullName -ne $normalizedRoot -and -not (Test-CleanupPhysicalDirectory $directory -StopAtRoot $normalizedRoot -StopRootNormalized)) { continue }
+            $dirsChecked++
+            $canRemoveDirectory = $removeEmptyDirs -and $directory.FullName -ne $normalizedRoot
+            try {
+                foreach ($entry in $directory.EnumerateFileSystemInfos()) {
+                    if ($heartbeat.ElapsedMilliseconds -ge $scanHeartbeatMs) { & $showScan }
+                    try {
+                        $entryAttrs = [int]$entry.Attributes
+                        if ($entryAttrs -eq -1 -or ($entryAttrs -band $reparseFlag) -ne 0) {
+                            $canRemoveDirectory = $false
+                            continue
+                        }
+                        if ($entry -is [IO.DirectoryInfo]) {
+                            if ($hasExclusions -and $effectiveExclusions -contains $entry.Name) { $canRemoveDirectory = $false }
+                            else { $pending.Push($entry) }
+                            continue
+                        }
+                        $filesChecked++
+                        if ($useFastEligibility) {
+                            if ($MinAgeMinutes -gt 0 -and $entry.LastWriteTimeUtc -ge $ageCutoffUtc) {
+                                $filesPreserved++
+                                $canRemoveDirectory = $false
+                                continue
+                            }
+                            if ($hasIncludeFilter -and $effectivePatterns.Count -gt 0) {
+                                $matched = $false
+                                foreach ($pattern in $effectivePatterns) {
+                                    if ($entry.Name -like $pattern) {
+                                        $matched = $true
+                                        break
+                                    }
+                                }
+                                if (-not $matched) {
+                                    $filesPreserved++
+                                    $canRemoveDirectory = $false
+                                    continue
+                                }
+                            }
+                            if ($hasExclusions -and $effectiveExclusions -contains $entry.Name) {
+                                $filesPreserved++
+                                $canRemoveDirectory = $false
+                                continue
+                            }
+                        } elseif (-not (Test-CleanupFileEligible -FileInfo $entry -Root $normalizedRoot -MinAgeMinutes $MinAgeMinutes -IncludePatterns $IncludePatterns -ExcludePathSegments $ExcludePathSegments)) {
+                            $filesPreserved++
+                            $canRemoveDirectory = $false
+                            continue
+                        }
+                        $bytes = [int64]$entry.Length
+                        try {
+                            if (-not $cleanupDirectory.RemoveEntry($entry.FullName, $false, $ageCutoffUtc)) {
+                                $filesPreserved++
+                                $canRemoveDirectory = $false
+                                continue
+                            }
+                            $filesDeleted++
+                            Write-CleanupEvent -Level DELETE_OK -TargetId $TargetId -TargetLabel $Label -Path $entry.FullName -Bytes $bytes -Message 'Deleted file'
+                        } catch {
+                            $baseEx = $_.Exception.GetBaseException()
+                            if ($baseEx -is [System.IO.FileNotFoundException] -or $baseEx -is [System.IO.DirectoryNotFoundException]) {
+                                continue
+                            }
+                            $filesFailed++
+                            $canRemoveDirectory = $false
+                            $level = if (Test-CleanupLockedError $_) { 'SKIP_LOCKED' } else { 'ERROR' }
+                            $errMsg = Format-CleanupErrorMessage -Message $_.Exception.Message -Path $entry.FullName
+                            Write-CleanupEvent -Level $level -ItemEvent -TargetId $TargetId -TargetLabel $Label -Path $entry.FullName -Bytes $bytes -Message $errMsg
+                        }
+                    } catch {
+                        $baseEx = $_.Exception.GetBaseException()
+                        if ($baseEx -is [System.IO.FileNotFoundException] -or $baseEx -is [System.IO.DirectoryNotFoundException]) {
+                            continue
+                        }
+                        $filesFailed++
+                        $canRemoveDirectory = $false
+                        $entryPath = if ($entry -and $entry.FullName) { $entry.FullName } else { $directory.FullName }
+                        $level = if (Test-CleanupLockedError $_) { 'SKIP_LOCKED' } else { 'ERROR' }
+                        $errMsg = Format-CleanupErrorMessage -Message $_.Exception.Message -Path $entryPath
+                        Write-CleanupEvent -Level $level -ItemEvent -TargetId $TargetId -TargetLabel $Label -Path $entryPath -Message $errMsg
+                    }
+                }
+                if ($canRemoveDirectory) { $emptyCandidates.Push($directory.FullName) }
+            } catch [System.UnauthorizedAccessException] {
+                $dirsFailed++
+                Write-CleanupEvent -Level WARN -TargetId $TargetId -TargetLabel $Label -Path $directory.FullName -Message $T.CleanAccessDenied
+            } catch {
+                $dirsFailed++
+                Write-CleanupEvent -Level WARN -TargetId $TargetId -TargetLabel $Label -Path $directory.FullName -Message $T.CleanScanError
             }
         }
-    }
 
-    $removeEmptyDirs = @($IncludePatterns).Count -eq 1 -and $IncludePatterns[0] -eq '*'
-    $dirs = if ($removeEmptyDirs) {
-        @(Get-ChildItem -LiteralPath $Path -Force -Directory -Recurse -ErrorAction SilentlyContinue |
-            Where-Object {
-                ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) -eq 0 -and
-                (Test-CleanupCandidatePath -Root $normalizedRoot -Candidate $_.FullName)
-            } |
-            Sort-Object { $_.FullName.Length } -Descending)
-    } else {
-        @()
-    }
-
-    foreach ($dir in $dirs) {
-        $remaining = @(Get-ChildItem -LiteralPath $dir.FullName -Force -ErrorAction SilentlyContinue)
-        if ($remaining.Count -gt 0) {
-            continue
-        }
-
-        try {
-            Remove-Item -LiteralPath $dir.FullName -Force -ErrorAction Stop
-            $dirsDeleted++
-            Write-CleanupEvent -Level DELETE_DIR -TargetId $TargetId -TargetLabel $Label -Path $dir.FullName -Message 'Deleted empty directory'
-        } catch {
-            if (Test-CleanupLockedError -ErrorRecord $_) {
+        # Children were visited after their parents. Pop them first and let Windows
+        # enforce emptiness at deletion time, including files created during the scan.
+        while ($emptyCandidates.Count) {
+            $dir = $emptyCandidates.Pop()
+            if ($heartbeat.ElapsedMilliseconds -ge $scanHeartbeatMs) {
+                $emptyLine = ($T.CleanEmptyDirs -f $Label, $emptyCandidates.Count, $dirsDeleted, [int]$timer.Elapsed.TotalSeconds)
+                if ($isInteractive) {
+                    Invoke-UiInteractiveScanTick -Text $emptyLine -Tick $scanTick
+                    $scanTick++
+                } else {
+                    Write-Line $emptyLine Cyan
+                }
+                $heartbeat.Restart()
+            }
+            if (-not (Test-CleanupCandidatePath -Root $normalizedRoot -Candidate $dir)) { continue }
+            try {
+                if (-not $cleanupDirectory.RemoveEntry($dir, $true, [datetime]::MaxValue)) { continue }
+                $dirsDeleted++
+                Write-CleanupEvent -Level DELETE_DIR -TargetId $TargetId -TargetLabel $Label -Path $dir -Message 'Deleted empty directory'
+            } catch {
+                $baseEx = $_.Exception.GetBaseException()
+                $win32 = $baseEx.HResult -band 0xffff
+                if ($win32 -in @(2, 3, 145)) { continue } # FILE_NOT_FOUND, PATH_NOT_FOUND, ERROR_DIR_NOT_EMPTY
                 $dirsFailed++
-                Write-CleanupEvent -Level SKIP_LOCKED -TargetId $TargetId -TargetLabel $Label -Path $dir.FullName -Message $_.Exception.Message
-            } else {
-                $dirsFailed++
-                Write-CleanupEvent -Level ERROR -ItemEvent -TargetId $TargetId -TargetLabel $Label -Path $dir.FullName -Message $_.Exception.Message
+                $level = if (Test-CleanupLockedError $_) { 'SKIP_LOCKED' } else { 'ERROR' }
+                $errMsg = Format-CleanupErrorMessage -Message $_.Exception.Message -Path $dir
+                Write-CleanupEvent -Level $level -ItemEvent -TargetId $TargetId -TargetLabel $Label -Path $dir -Message $errMsg
             }
         }
+    } finally {
+        if ($isInteractive) { Clear-UiInteractiveLine }
+        $cleanupDirectory.Dispose()
     }
 
     if ($UseFancyUi) {
         Write-Line ("  ✨ $($T.CleanSummary -f $Label)") Magenta
+        Write-Line ("    🔎 $($T.CleanFilesChecked)   : {0}" -f $filesChecked) Cyan
+        Write-Line ("    🔎 $($T.CleanDirsChecked)   : {0}" -f $dirsChecked) Cyan
+        Write-Line ("    🛡️ $($T.CleanFilesPreserved) : {0}" -f $filesPreserved) DarkGray
         Write-Line ("    ✅ $($T.CleanFilesDel)   : {0}" -f $filesDeleted) Green
         Write-Line ("    ✅ $($T.CleanDirsDel)   : {0}" -f $dirsDeleted) Green
         Write-Line ("    ❌ $($T.CleanFilesLock)  : {0}" -f $filesFailed) Red
         Write-Line ("    ❌ $($T.CleanDirsLock)  : {0}" -f $dirsFailed) Red
     } else {
         Write-Line ("[SUMMARY] {0}" -f $Label) Magenta
+        Write-Line ("  {0}: {1}" -f $T.CleanFilesChecked, $filesChecked) Cyan
+        Write-Line ("  {0}: {1}" -f $T.CleanDirsChecked, $dirsChecked) Cyan
+        Write-Line ("  {0}: {1}" -f $T.CleanFilesPreserved, $filesPreserved) DarkGray
         Write-Line ("  {0}: {1}" -f $T.CleanFilesDel, $filesDeleted) Green
         Write-Line ("  {0}: {1}" -f $T.CleanDirsDel, $dirsDeleted) Green
         Write-Line ("  {0}: {1}" -f $T.CleanFilesLock, $filesFailed) Red
         Write-Line ("  {0}: {1}" -f $T.CleanDirsLock, $dirsFailed) Red
+        if ($isInteractive) {
+            Write-Line ("  {0}: {1}" -f $T.UiCleanupElapsed, (Format-UiElapsed $timer.Elapsed.TotalSeconds)) DarkGray
+        }
     }
 
-    Write-CleanupEvent -Level SUMMARY -TargetId $TargetId -TargetLabel $Label -Path $Path -Message ("FilesDeleted={0};DirsDeleted={1};SkippedOrFailedFiles={2};SkippedOrFailedDirs={3}" -f $filesDeleted, $dirsDeleted, $filesFailed, $dirsFailed)
+    if ($null -ne $script:CleanupRunStats) {
+        $script:CleanupRunStats.FilesChecked += $filesChecked
+        $script:CleanupRunStats.DirsChecked += $dirsChecked
+        $script:CleanupRunStats.FilesDeleted += $filesDeleted
+        $script:CleanupRunStats.DirsDeleted += $dirsDeleted
+        $script:CleanupRunStats.FilesPreserved += $filesPreserved
+        $script:CleanupRunStats.FilesFailed += $filesFailed
+        $script:CleanupRunStats.DirsFailed += $dirsFailed
+    }
+
+    Write-CleanupEvent -Level SUMMARY -TargetId $TargetId -TargetLabel $Label -Path $Path -Message ("FilesDeleted={0};DirsDeleted={1};SkippedOrFailedFiles={2};SkippedOrFailedDirs={3};FilesChecked={4};DirsChecked={5};ElapsedMs={6};PreservedFiles={7}" -f $filesDeleted, $dirsDeleted, $filesFailed, $dirsFailed, $filesChecked, $dirsChecked, $timer.ElapsedMilliseconds, $filesPreserved)
 }
 
 function Get-CliCleanupActionDefinitions {
@@ -1328,36 +1864,48 @@ function Invoke-WithTemporarilyStoppedServices {
             $originalStates[$serviceName] = $status
         }
 
-        foreach ($serviceName in $uniqueNames) {
-            if ($originalStates[$serviceName] -eq 'Running') {
-                $servicesToRestore.Add($serviceName) | Out-Null
-                & $StopService $serviceName
+        $stopAct = Start-UiActivity -Label $T.UiStoppingServices -QuietWhenRedirected
+        try {
+            foreach ($serviceName in $uniqueNames) {
+                if ($originalStates[$serviceName] -eq 'Running') {
+                    Update-UiActivity -Handle $stopAct -Label ("{0} ({1})" -f $T.UiStoppingServices, $serviceName)
+                    $servicesToRestore.Add($serviceName) | Out-Null
+                    & $StopService $serviceName
 
-                $stoppedState = & $GetServiceState $serviceName
-                if ($null -eq $stoppedState -or [string]$stoppedState.Status -ne 'Stopped') {
-                    throw ("Windows service did not reach Stopped: {0}" -f $serviceName)
+                    $stoppedState = & $GetServiceState $serviceName
+                    if ($null -eq $stoppedState -or [string]$stoppedState.Status -ne 'Stopped') {
+                        throw ("Windows service did not reach Stopped: {0}" -f $serviceName)
+                    }
                 }
             }
+        } finally {
+            Complete-UiActivity -Handle $stopAct -Status Clear
         }
 
         & $Action
     } catch {
         $operationError = $_
     } finally {
-        for ($index = $servicesToRestore.Count - 1; $index -ge 0; $index--) {
-            $serviceName = $servicesToRestore[$index]
-            try {
-                $currentState = & $GetServiceState $serviceName
-                if ($null -eq $currentState -or [string]$currentState.Status -ne 'Running') {
-                    & $StartService $serviceName
-                    $restoredState = & $GetServiceState $serviceName
-                    if ($null -eq $restoredState -or [string]$restoredState.Status -ne 'Running') {
-                        throw ("Windows service did not return to Running: {0}" -f $serviceName)
+        $restoreAct = if ($servicesToRestore.Count -gt 0) { Start-UiActivity -Label $T.UiRestoringServices -QuietWhenRedirected } else { $null }
+        try {
+            for ($index = $servicesToRestore.Count - 1; $index -ge 0; $index--) {
+                $serviceName = $servicesToRestore[$index]
+                Update-UiActivity -Handle $restoreAct -Label ("{0} ({1})" -f $T.UiRestoringServices, $serviceName)
+                try {
+                    $currentState = & $GetServiceState $serviceName
+                    if ($null -eq $currentState -or [string]$currentState.Status -ne 'Running') {
+                        & $StartService $serviceName
+                        $restoredState = & $GetServiceState $serviceName
+                        if ($null -eq $restoredState -or [string]$restoredState.Status -ne 'Running') {
+                            throw ("Windows service did not return to Running: {0}" -f $serviceName)
+                        }
                     }
+                } catch {
+                    $restoreErrors.Add(("{0}: {1}" -f $serviceName, $_.Exception.Message)) | Out-Null
                 }
-            } catch {
-                $restoreErrors.Add(("{0}: {1}" -f $serviceName, $_.Exception.Message)) | Out-Null
             }
+        } finally {
+            Complete-UiActivity -Handle $restoreAct -Status Clear
         }
     }
 
@@ -1417,8 +1965,17 @@ function Invoke-DeliveryOptimizationCleanup {
         return
     }
 
-    Delete-DeliveryOptimizationCache -Force -ErrorAction Stop
-    Write-CleanupEvent -Level SUMMARY -TargetId $TargetId -TargetLabel $TargetLabel -Path 'Delivery Optimization cache' -Message 'Delivery Optimization cache cleanup completed; pinned files were preserved'
+    $act = Start-UiActivity -Label $T.UiCleaningDO -QuietWhenRedirected
+    try {
+        Delete-DeliveryOptimizationCache -Force -ErrorAction Stop
+        Complete-UiActivity -Handle $act -Status Clear
+        Write-CleanupEvent -Level SUMMARY -TargetId $TargetId -TargetLabel $TargetLabel -Path 'Delivery Optimization cache' -Message 'Delivery Optimization cache cleanup completed; pinned files were preserved'
+    } catch {
+        Complete-UiActivity -Handle $act -Status Clear
+        $message = $_.Exception.Message
+        Write-Status Warning $message
+        Write-CleanupEvent -Level WARN -TargetId $TargetId -TargetLabel $TargetLabel -Path 'Delivery Optimization cache' -Message $message
+    }
 }
 
 function Invoke-ComponentStoreCleanup {
@@ -1434,9 +1991,17 @@ function Invoke-ComponentStoreCleanup {
     }
 
     Write-CleanupEvent -Level INFO -TargetId $TargetId -TargetLabel $TargetLabel -Path 'DISM /StartComponentCleanup' -Message 'Starting supported Windows Component Store cleanup'
-    & $dismPath /Online /Cleanup-Image /StartComponentCleanup | Out-Null
-    if ($LASTEXITCODE -ne 0) {
-        throw ("DISM Component Store cleanup failed with exit code {0}." -f $LASTEXITCODE)
+    $act = Start-UiActivity -Label $T.UiRunningDism -QuietWhenRedirected
+    try {
+        & $dismPath /Online /Cleanup-Image /StartComponentCleanup | Out-Null
+        if ($LASTEXITCODE -ne 0) {
+            throw ("DISM Component Store cleanup failed with exit code {0}." -f $LASTEXITCODE)
+        }
+    } finally {
+        Complete-UiActivity -Handle $act -Status Clear
+    }
+    if (Test-NetBoostInteractiveConsole) {
+        Write-Status Ok ("$TargetLabel ({0})" -f (Format-UiElapsed $act.Stopwatch.Elapsed.TotalSeconds))
     }
 
     Write-CleanupEvent -Level SUMMARY -TargetId $TargetId -TargetLabel $TargetLabel -Path 'DISM /StartComponentCleanup' -Message 'Windows Component Store cleanup completed without ResetBase'
@@ -1489,13 +2054,19 @@ function Write-DashboardLine {
 }
 
 function Show-Dashboard {
-    $adapterText = 'No online adapter'
-    $dnsText = 'Unknown'
-    $adapter = Get-GameAdapter
+    $act = Start-UiActivity -Label $T.UiLoadingDash -QuietWhenRedirected
+    try {
+        $adapterText = 'No online adapter'
+        $dnsText = 'Unknown'
+        $adapter = Get-GameAdapter
 
-    if ($adapter) {
-        $adapterText = ('{0} ({1})' -f $adapter.Name, $adapter.Status)
-        $dnsText = Get-CurrentDnsText -InterfaceIndex $adapter.InterfaceIndex
+        if ($adapter) {
+            $adapterText = ('{0} ({1})' -f $adapter.Name, $adapter.Status)
+            $dnsText = Get-CurrentDnsText -InterfaceIndex $adapter.InterfaceIndex
+        }
+        $taskStatusText = Get-TaskStatusText
+    } finally {
+        Complete-UiActivity -Handle $act -Status Clear
     }
 
     Write-UiHeader $T.DashHead 'Runtime'
@@ -1507,12 +2078,14 @@ function Show-Dashboard {
     if ($dnsVal -match 'DHCP') { $dnsVal = $T.DnsStatusAuto }
     Write-CardLine 'Dns' $T.CardDns $dnsVal Green
 
-    Write-CardLine 'Task' $T.CardTask (Get-TaskStatusText) Yellow
+    Write-CardLine 'Task' $T.CardTask $taskStatusText Yellow
     $runtimeText = 'PowerShell {0} | Windows {1}' -f $PSVersionTable.PSVersion, [Environment]::OSVersion.Version
     Write-CardLine 'Runtime' $T.CardRuntime $runtimeText Magenta
 
     if ($UseFancyUi) {
         Write-Line '════════════════════════════════════════════════════════════════════' Cyan
+    } elseif (Test-NetBoostUnicodeConsole) {
+        Write-UiDivider -Width 70 -Color Cyan
     } else {
         Write-Line '+--------------------------------------------------------------------+' Cyan
     }
@@ -1550,12 +2123,12 @@ function Show-Help {
 }
 
 function Switch-UiLanguage {
-    $targetLanguage = if ($Language -eq 'EN') { 'VI' } else { 'EN' }
-    $targetLabel = if ($targetLanguage -eq 'EN') { 'English' } else { 'Vietnamese' }
-
-    Write-Status Info ("Switching interface language to {0}..." -f $targetLabel)
-    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$ScriptPath" --lang $targetLanguage
-    exit $LASTEXITCODE
+    $script:Language = if ($Language -eq 'EN') { 'VI' } else { 'EN' }
+    Initialize-UiText
+    Write-Status Ok $T.UiLanguageSwitched
+    if (Test-NetBoostInteractiveConsole) {
+        Start-Sleep -Milliseconds 350
+    }
 }
 
 function Show-Menu {
@@ -1569,9 +2142,10 @@ function Show-Menu {
     )
 
     Ensure-Admin
-    [Console]::Title = $AppName
+    try { [Console]::Title = $AppName } catch {}
 
     while ($true) {
+        Set-NetBoostWindowTitle
         Write-Header
 
         Write-Section 'Network / DNS' Cyan
@@ -1603,6 +2177,16 @@ function Show-Menu {
         Write-Line ''
 
         $choice = [string](& $InputReader $T.PromptChoice)
+        $menuTitles = @{
+            '1' = $T.Menu1; '2' = $T.Menu2; '3' = $T.Menu3; '4' = $T.Menu4
+            '5' = $T.Menu5; '6' = $T.Menu6; '7' = $T.Menu7; '8' = $T.Menu8
+            '9' = $T.Menu9; '10' = $T.Menu10; '11' = $T.Menu11; '12' = $T.Menu12
+            '13' = $T.Menu13; '14' = $T.Menu14; '15' = $T.Menu15; '16' = $T.Menu16
+            '18' = $T.Menu18; '19' = $T.Menu19; '20' = $T.Menu20; '21' = $T.Menu21
+        }
+        if ($menuTitles.ContainsKey($choice)) {
+            Set-NetBoostWindowTitle $menuTitles[$choice]
+        }
 
         try {
             switch ($choice) {
@@ -1626,13 +2210,15 @@ function Show-Menu {
                 '19' { & $DebloatCenter }
                 '20' { & $ThrottleCenter }
                 '21' { & $CS2Center }
-                '0' { return }
+                '0' { Set-NetBoostWindowTitle; return }
                 default { Write-Status Error $T.InvalidChoice; Start-Sleep -Milliseconds 700 }
             }
         } catch {
             Write-Line ''
-            Write-Status Error ("$($T.InvalidChoice): {0}" -f $_.Exception.Message)
+            Write-Status Error ("$($T.ActionFailed): {0}" -f $_.Exception.Message)
             Pause-Back
+        } finally {
+            Set-NetBoostWindowTitle
         }
     }
 }
@@ -1644,15 +2230,32 @@ function Parse-Args {
     $cs2Exe = $null
     $nipPath = $null
     $actionCount = 0
-    $hasCS2Action = $false
+    $langCount = 0
+    $cs2ExeSeen = $false
 
     for ($i = 0; $i -lt $RawArgs.Count; $i++) {
-        $arg = $RawArgs[$i].ToLowerInvariant()
-        if($arg -notin @('--lang','-lang','--detailed-cleanup-logs','--cs2-exe')){$actionCount++}
-        if($arg -like '--cs2*' -and $arg -ne '--cs2-exe'){$hasCS2Action=$true}
+        $raw = if ($null -eq $RawArgs[$i]) { '' } else { [string]$RawArgs[$i] }
+        $arg = $raw.ToLowerInvariant()
+        if ($arg -notin @('--lang', '-lang', '--detailed-cleanup-logs', '--cs2-exe')) { $actionCount++ }
         switch ($arg) {
-            '--lang' { $i++ }
-            '-lang' { $i++ }
+            { $_ -in @('--lang', '-lang') } {
+                $langCount++
+                if ($langCount -gt 1) {
+                    $invalidArguments += $arg
+                    if ($i + 1 -lt $RawArgs.Count) {
+                        $nextVal = [string]$RawArgs[$i + 1]
+                        if ([string]::IsNullOrWhiteSpace($nextVal) -or (-not $nextVal.StartsWith('-') -and $nextVal -ne '/?')) { $i++ }
+                    }
+                } elseif ($i + 1 -lt $RawArgs.Count -and [string]$RawArgs[$i + 1] -in @('vi', 'en')) {
+                    $i++
+                } else {
+                    $invalidArguments += "$arg (vi | en)"
+                    if ($i + 1 -lt $RawArgs.Count) {
+                        $nextVal = [string]$RawArgs[$i + 1]
+                        if ([string]::IsNullOrWhiteSpace($nextVal) -or (-not $nextVal.StartsWith('-') -and $nextVal -ne '/?')) { $i++ }
+                    }
+                }
+            }
             '--detailed-cleanup-logs' { $detailedCleanupLogs = $true }
             '--auto-dns' { $mode = 'AutoDns' }
             '-autodns' { $mode = 'AutoDns' }
@@ -1678,8 +2281,22 @@ function Parse-Args {
             '--cs2-priority' { $mode = 'CS2Priority' }
             '--cs2-priority-plan' { $mode = 'CS2PriorityPlan' }
             '--cs2-priority-restore' { $mode = 'CS2PriorityRestore' }
-            '--cs2-exe' { if($i+1 -lt $RawArgs.Count -and $RawArgs[$i+1] -notmatch '^--'){ $i++;$cs2Exe=$RawArgs[$i] }else{$invalidArguments+=$arg} }
-            '--cs2-audit-profile' { $mode='CS2Audit';if($i+1 -lt $RawArgs.Count -and $RawArgs[$i+1] -notmatch '^--'){ $i++;$nipPath=$RawArgs[$i] }else{$invalidArguments+=$arg} }
+            { $_ -in @('--cs2-exe', '--cs2-audit-profile') } {
+                if ($arg -eq '--cs2-audit-profile') { $mode = 'CS2Audit' }
+                if ($arg -eq '--cs2-exe') {
+                    if ($cs2ExeSeen) { $invalidArguments += $arg }
+                    $cs2ExeSeen = $true
+                }
+                $hasNext = ($i + 1 -lt $RawArgs.Count)
+                $value = if ($hasNext) { [string]$RawArgs[$i + 1] } else { $null }
+                if ([string]::IsNullOrWhiteSpace($value) -or $value.StartsWith('-') -or $value -eq '/?') {
+                    $invalidArguments += $arg
+                    if ($hasNext -and [string]::IsNullOrWhiteSpace($value)) { $i++ }
+                } else {
+                    $i++
+                    if ($arg -eq '--cs2-exe') { $cs2Exe = $value } else { $nipPath = $value }
+                }
+            }
             '--check-throttle' { $mode = 'CheckThrottle' }
             '-check-throttle' { $mode = 'CheckThrottle' }
             '--optimize-throttle' { $mode = 'OptimizeThrottle' }
@@ -1689,11 +2306,14 @@ function Parse-Args {
             '--help' { $mode = 'Help' }
             '-help' { $mode = 'Help' }
             '/?' { $mode = 'Help' }
-            default { $invalidArguments += $RawArgs[$i] }
+            default { $invalidArguments += if ([string]::IsNullOrEmpty($raw)) { '""' } else { $raw } }
         }
     }
 
-    if($hasCS2Action -and $actionCount -gt 1){$invalidArguments+='Choose exactly one CS2 action per command.'}
+    if ($actionCount -gt 1) { $invalidArguments += $T.CliOneAction }
+    if ($cs2Exe -and $mode -notin @('CS2','CS2Status','CS2Plan','CS2Optimize','CS2Priority','CS2PriorityPlan')) {
+        $invalidArguments += '--cs2-exe'
+    }
     return [pscustomobject]@{
         Mode = if ($invalidArguments.Count) { 'Invalid' } else { $mode }
         InvalidArguments = $invalidArguments
@@ -1736,7 +2356,12 @@ switch ($parsed.Mode) {
         } catch {Write-Status Error $_.Exception.Message;exit 1}
     }
     'CheckThrottle' {
-        $status = Get-NetworkThrottleStatus
+        $act = Start-UiActivity -Label $T.UiCheckingThrottle -QuietWhenRedirected
+        try {
+            $status = Get-NetworkThrottleStatus
+        } finally {
+            Complete-UiActivity -Handle $act -Status Clear
+        }
         $ui = Get-NetBoostNetworkThrottleText
         Write-UiHeader $ui.Header 'Tools'
         foreach ($item in $status.Items) {
@@ -1744,27 +2369,72 @@ switch ($parsed.Mode) {
         }
     }
     'OptimizeThrottle' {
-        $res = Optimize-NetworkThrottle
+        $act = Start-UiActivity -Label $T.UiOptimizingThrottle -QuietWhenRedirected
+        try {
+            $res = Optimize-NetworkThrottle
+        } finally {
+            Complete-UiActivity -Handle $act -Status Clear
+        }
+        $ui = Get-NetBoostNetworkThrottleText
         if ($res.Success) {
-            Write-Status Ok ("Network settings optimized. Backup: {0}" -f $res.BackupPath)
+            Write-Status Ok ($ui.OptSuccess -f $res.BackupPath)
         } else {
-            Write-Status Error ("Failed to optimize network settings: {0}" -f ($res.Errors -join '; '))
+            Write-Status Error ($ui.OptFailed -f ($res.Errors -join '; '))
             exit 1
         }
     }
     'RevertThrottle' {
-        $res = Restore-NetworkThrottle
+        $act = Start-UiActivity -Label $T.UiRevertingThrottle -QuietWhenRedirected
+        try {
+            $res = Restore-NetworkThrottle
+        } finally {
+            Complete-UiActivity -Handle $act -Status Clear
+        }
+        $ui = Get-NetBoostNetworkThrottleText
         if ($res.Success) {
-            Write-Status Ok ("Network settings restored.")
+            $message = if ($res.AlreadyRestored) { $ui.AlreadyRestored } else { $ui.RestoreSuccess -f $res.BackupPath }
+            Write-Status Ok $message
         } else {
-            Write-Status Error ("Failed to restore network settings: {0}" -f ($res.Errors -join '; '))
+            Write-Status Error ($ui.RestoreFailed -f ($res.Errors -join '; '))
             exit 1
         }
     }
-    'AutoDns' { Invoke-AutoDns }
-    'Google' { Set-DnsProvider -ProviderName Google }
-    'Cloudflare' { Set-DnsProvider -ProviderName Cloudflare }
-    'ResetDns' { Reset-DnsToAuto }
+    'AutoDns' {
+        try {
+            Invoke-AutoDns
+            if (-not $script:LastDnsActionSucceeded) { exit 1 }
+        } catch {
+            Write-Status Error $_.Exception.Message
+            exit 1
+        }
+    }
+    'Google' {
+        try {
+            Set-DnsProvider -ProviderName Google
+            if (-not $script:LastDnsActionSucceeded) { exit 1 }
+        } catch {
+            Write-Status Error $_.Exception.Message
+            exit 1
+        }
+    }
+    'Cloudflare' {
+        try {
+            Set-DnsProvider -ProviderName Cloudflare
+            if (-not $script:LastDnsActionSucceeded) { exit 1 }
+        } catch {
+            Write-Status Error $_.Exception.Message
+            exit 1
+        }
+    }
+    'ResetDns' {
+        try {
+            Reset-DnsToAuto
+            if (-not $script:LastDnsActionSucceeded) { exit 1 }
+        } catch {
+            Write-Status Error $_.Exception.Message
+            exit 1
+        }
+    }
     'Invalid' {
         Write-Status Error ($T.InvalidArgument -f ($parsed.InvalidArguments -join ', '))
         Show-Help

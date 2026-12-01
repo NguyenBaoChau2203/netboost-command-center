@@ -120,7 +120,7 @@ try {
     Assert-Equal 20 $appliedState.SystemResponsiveness "SystemResponsiveness must be restored to 20"
     Assert-Equal 'Disabled' $appliedState.AutoTuningLevel "AutoTuningLevel must be restored to Disabled"
     Assert-Equal 'Disabled' $appliedState.RSS "RSS must be restored to Disabled"
-    Assert-Equal 20 $appliedState.NonBestEffortLimit "NonBestEffortLimit must be restored to 20"
+    Assert-Equal 20 $appliedState.NonBestEffortLimit "QoS policy must be preserved during restore"
     Assert-Equal 3 $appliedState.DODownloadMode "DODownloadMode must be restored to 3"
 
     # Verify absent property restore ($null properties)
@@ -148,6 +148,7 @@ try {
     Assert-True ($null -eq $modState.NetworkThrottlingIndex) "Absent NetworkThrottlingIndex must be restored to null"
     Assert-True ($null -eq $modState.SystemResponsiveness) "Absent SystemResponsiveness must be restored to null"
     Assert-True ($null -eq $modState.DODownloadMode) "Absent DODownloadMode must be restored to null"
+    Assert-Equal 0 $modState.NonBestEffortLimit "A QoS property added after backup must survive restore"
 
     # Verify Restore without backup does not set DODownloadMode to 3
     $nonExistentBackupPath = Join-Path $tempBackupDir 'does-not-exist.json'
