@@ -6,7 +6,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
-$version = '1.2.1'
+$version = '1.2.2'
 $repoRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
 $launcherBuilderPath = Join-Path $repoRoot 'tools\Build-NetBoostLauncher.ps1'
 
@@ -45,10 +45,11 @@ $requiredInputs = @(
     (Join-Path $repoRoot 'README.md'),
     (Join-Path $repoRoot 'assets\brand\netboost-mochi-cat.ico'),
     (Join-Path $repoRoot 'assets\brand\netboost-mochi-cat.png'),
-    (Join-Path $repoRoot 'docs\releases\v1.2.1.md'),
+    (Join-Path $repoRoot 'docs\releases\v1.2.2.md'),
     (Join-Path $repoRoot 'docs\mole-cli.md'),
     (Join-Path $repoRoot 'docs\win11debloat-cli.md'),
     (Join-Path $repoRoot 'src\powershell\NetBoost_Command_Center.ps1'),
+    (Join-Path $repoRoot 'src\powershell\NetBoost.Ui.ps1'),
     (Join-Path $repoRoot 'src\powershell\NetBoost.Cleanup.ps1'),
     (Join-Path $repoRoot 'src\powershell\NetBoost.Mole.ps1'),
     (Join-Path $repoRoot 'src\powershell\NetBoost.Win11Debloat.ps1'),
@@ -56,7 +57,11 @@ $requiredInputs = @(
     (Join-Path $repoRoot 'src\powershell\NetBoost.State.ps1'),
     (Join-Path $repoRoot 'src\powershell\NetBoost.CS2.ps1'),
     (Join-Path $repoRoot 'src\powershell\NetBoost.CS2Priority.ps1'),
+    (Join-Path $repoRoot 'src\powershell\README.md'),
     (Join-Path $repoRoot 'src\native\NetBoost.NvidiaDrs.cs'),
+    (Join-Path $repoRoot 'src\native\NetBoost.Ipv4Probe.cs'),
+    (Join-Path $repoRoot 'src\native\NetBoost.CleanupDirectory.cs'),
+    (Join-Path $repoRoot 'src\native\NetBoost.ConsoleSpinner.cs'),
     (Join-Path $repoRoot 'assets\licenses\NVIDIA-NVAPI.txt'),
     (Join-Path $repoRoot 'docs\cs2-preparation.md'),
     (Join-Path $repoRoot 'docs\cs2-research.md'),
@@ -106,7 +111,7 @@ Copy-Item -LiteralPath `
     (Join-Path $repoRoot 'assets\brand\netboost-mochi-cat.png') `
     -Destination (Join-Path $stagePath 'assets\brand')
 
-Copy-Item -LiteralPath (Join-Path $repoRoot 'docs\releases\v1.2.1.md') `
+Copy-Item -LiteralPath (Join-Path $repoRoot 'docs\releases\v1.2.2.md') `
     -Destination (Join-Path $stagePath 'docs\releases')
 
 Copy-Item -LiteralPath (Join-Path $repoRoot 'docs\mole-cli.md') `
@@ -117,10 +122,14 @@ Copy-Item -LiteralPath (Join-Path $repoRoot 'docs\win11debloat-cli.md') `
 
 Copy-Item -LiteralPath (Join-Path $repoRoot 'docs\cs2-preparation.md'), (Join-Path $repoRoot 'docs\cs2-research.md') -Destination (Join-Path $stagePath 'docs')
 Copy-Item -LiteralPath (Join-Path $repoRoot 'assets\licenses\NVIDIA-NVAPI.txt') -Destination (Join-Path $stagePath 'assets\licenses')
-Copy-Item -LiteralPath (Join-Path $repoRoot 'src\native\NetBoost.NvidiaDrs.cs') -Destination (Join-Path $stagePath 'src\native')
+$nativeSources = @('NetBoost.NvidiaDrs.cs', 'NetBoost.Ipv4Probe.cs', 'NetBoost.CleanupDirectory.cs', 'NetBoost.ConsoleSpinner.cs')
+foreach ($source in $nativeSources) {
+    Copy-Item -LiteralPath (Join-Path $repoRoot "src\native\$source") -Destination (Join-Path $stagePath 'src\native')
+}
 
 Copy-Item -LiteralPath `
     (Join-Path $repoRoot 'src\powershell\NetBoost_Command_Center.ps1'), `
+    (Join-Path $repoRoot 'src\powershell\NetBoost.Ui.ps1'), `
     (Join-Path $repoRoot 'src\powershell\NetBoost.Cleanup.ps1'), `
     (Join-Path $repoRoot 'src\powershell\NetBoost.Mole.ps1'), `
     (Join-Path $repoRoot 'src\powershell\NetBoost.Win11Debloat.ps1'), `

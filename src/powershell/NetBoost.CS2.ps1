@@ -7,6 +7,12 @@ function Get-NetBoostCS2Executable {
     $candidates=[Collections.Generic.List[string]]::new()
     if($Path){$candidates.Add($Path)} else {
         $steam=Get-ItemPropertyValue -LiteralPath 'HKCU:\Software\Valve\Steam' -Name SteamPath -ErrorAction SilentlyContinue
+        if(-not $steam){
+            foreach($regKey in @('HKLM:\SOFTWARE\WOW6432Node\Valve\Steam','HKLM:\SOFTWARE\Valve\Steam')){
+                $steam=Get-ItemPropertyValue -LiteralPath $regKey -Name InstallPath -ErrorAction SilentlyContinue
+                if($steam){break}
+            }
+        }
         $libraries=@($steam)
         if($steam -and (Test-Path -LiteralPath (Join-Path $steam 'steamapps\libraryfolders.vdf'))){
             $text=Get-Content -LiteralPath (Join-Path $steam 'steamapps\libraryfolders.vdf') -Raw -ErrorAction Stop
@@ -91,8 +97,8 @@ function Get-NetBoostCS2System {
         Context={param($Path,$ForRestore=$false)
             $exe=if($ForRestore -and $Path -match '[\\/]game[\\/]bin[\\/]win64[\\/]cs2\.exe$'){[IO.Path]::GetFullPath($Path)}else{Get-NetBoostCS2Executable $Path}
             $gpus=@(Get-CimInstance Win32_VideoController -ErrorAction Stop)
-            $battery=Get-CimInstance Win32_Battery -ErrorAction SilentlyContinue
-            [pscustomobject]@{Machine=$env:COMPUTERNAME;Sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value;ExePath=$exe;HasNvidia=(@($gpus|Where-Object Name -match 'NVIDIA').Count -gt 0);HasIntegratedGpu=(@($gpus|Where-Object Name -match 'Intel|Radeon.*Graphics').Count -gt 0);ACPower=($null -eq $battery -or $battery.BatteryStatus -in @(2,3,6,7,8,9));CPU=[string](Get-CimInstance Win32_Processor|Select-Object -First 1).Name;GPU=($gpus.Name -join ', ');DriverVersion=($gpus|Where-Object Name -match 'NVIDIA'|Select-Object -First 1).DriverVersion}
+            $batteries=@(Get-CimInstance Win32_Battery -ErrorAction SilentlyContinue)
+            [pscustomobject]@{Machine=$env:COMPUTERNAME;Sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value;ExePath=$exe;HasNvidia=(@($gpus|Where-Object Name -match 'NVIDIA').Count -gt 0);HasIntegratedGpu=(@($gpus|Where-Object Name -match 'Intel|Radeon.*Graphics').Count -gt 0);ACPower=($batteries.Count -eq 0 -or @($batteries|Where-Object{$_.BatteryStatus -in @(2,3,6,7,8,9)}).Count -gt 0);CPU=[string](Get-CimInstance Win32_Processor|Select-Object -First 1).Name;GPU=($gpus.Name -join ', ');DriverVersion=($gpus|Where-Object Name -match 'NVIDIA'|Select-Object -First 1).DriverVersion}
         }
         RegistryRead={param($Path,$Name) if($Path.StartsWith('HKLM:\',[StringComparison]::OrdinalIgnoreCase)){Get-NetBoostCS2MachinePriorityValue $Path $Name}else{Get-NetBoostCS2RegistryValue $Path $Name}}
         RegistryWrite={param($Path,$Name,$State) if($Path.StartsWith('HKLM:\',[StringComparison]::OrdinalIgnoreCase)){Set-NetBoostCS2MachinePriorityValue $Path $Name $State}else{Set-NetBoostCS2RegistryValue $Path $Name $State}}
@@ -373,6 +379,14 @@ function Get-NetBoostCS2Text {
         Preview='Preview hardware, settings and backup';Apply='Apply persistent CS2 preparation';Restore='Restore all CS2 preparation and launch priorities'
         Priority='Enable persistent CS2 + voice-only Discord launch priority';PriorityRestore='Restore launch priorities only (keep Windows/NVIDIA preparation)';Audit='Audit a community .nip file (read only)';Tips='CS2 / Discord / FACEIT measurement tips';Back='Back'
         Confirm='Type APPLY to save the baseline and apply these settings';Cancelled='Cancelled.';Saved='Completed. Backup: ';Failed='Operation failed: ';Choice='Choose [0-7]';Nip='Full path to .nip file'
+        BusyStatus='Inspecting hardware, CS2 registry, and NVIDIA profile...'
+        BusyPlan='Building persistent CS2 optimization plan...'
+        BusyApply='Applying CS2 Windows and NVIDIA settings...'
+        BusyRestore='Restoring all CS2 settings and priorities...'
+        BusyPriority='Applying CS2 + Discord launch priorities...'
+        BusyPriorityPlan='Checking IFEO launch priority configuration...'
+        BusyAudit='Auditing NVIDIA .nip profile...'
+        BusyPriorityRestore='Restoring launch priority rules...'
         PriorityNotes=@('CS2: AboveNormal. Voice-only Discord: BelowNormal. Applies on future launches, for all Windows users, even without the other app.','Fully exit and reopen CS2 and Discord yourself after enabling or restoring these rules.','Optional launch configuration: verify on your Windows/FACEIT version. FACEIT client and Anti-Cheat remain unchanged.','No background helper enforces priority if a launcher, the game or Anti-Cheat changes it later. Restore only these rules with [7].')
         TipLines=@('Connect AC power and select the laptop manufacturer performance/fan mode yourself.','Keep NVIDIA Reflex enabled in CS2; choose sync settings for your display.','Voice-only Discord: compare overlay off/on; keep your existing hardware-acceleration choice.','[4] saves launch priority once; fully restart CS2/Discord afterward. NetBoost can remain closed.','[7] restores launch priority without undoing the Windows/NVIDIA preset; restart the apps afterward.','Leave FACEIT client/Anti-Cheat services and drivers unchanged. Test overlays off when using AC.','Compare the same benchmark 3 times: CS2 + Discord, then add FACEIT AC on a non-FACEIT server without queueing.','Launch priority is an opt-in Windows configuration, not a guarantee of FPS gains or FACEIT compatibility.')
     }}
@@ -381,6 +395,14 @@ function Get-NetBoostCS2Text {
         Preview='Xem phan cung, thiet lap va backup';Apply='Ap dung toi uu CS2 co dinh';Restore='Khoi phuc toan bo CS2 va uu tien co dinh'
         Priority='Bat uu tien CS2 + Discord chi thoai co dinh moi lan mo';PriorityRestore='Khoi phuc rieng uu tien (giu toi uu Windows/NVIDIA)';Audit='Kiem tra file .nip cong dong (chi doc)';Tips='Huong dan do CS2 / Discord / FACEIT';Back='Quay lai'
         Confirm='Nhap APPLY de sao luu va ap dung cac thiet lap nay';Cancelled='Da huy.';Saved='Hoan tat. Backup: ';Failed='Thao tac that bai: ';Choice='Chon [0-7]';Nip='Duong dan day du den file .nip'
+        BusyStatus='Dang kiem tra phan cung, Registry va NVIDIA profile...'
+        BusyPlan='Dang lap ke hoach toi uu CS2...'
+        BusyApply='Dang ap dung toi uu CS2 (Windows / NVIDIA)...'
+        BusyRestore='Dang khoi phuc toan bo CS2 va uu tien...'
+        BusyPriority='Dang ap dung uu tien khoi chay CS2 + Discord...'
+        BusyPriorityPlan='Dang kiem tra cau hinh IFEO launch priority...'
+        BusyAudit='Dang kiem tra noi dung file .nip...'
+        BusyPriorityRestore='Dang khoi phuc rieng quy tac uu tien...'
         PriorityNotes=@('CS2: AboveNormal. Discord chi thoai: BelowNormal. Ap dung moi lan mo, moi tai khoan Windows, ke ca khi khong mo ung dung con lai.','Tu thoat hoan toan va mo lai CS2/Discord sau khi bat hoac khoi phuc uu tien.','Cau hinh tuy chon, can kiem tra voi ban Windows/FACEIT cua ban. Giu nguyen FACEIT client va Anti-Cheat.','Khong co helper nen ep lai neu game/launcher/Anti-Cheat doi uu tien. Chon [7] de khoi phuc rieng phan nay.')
         TipLines=@('Cam sac, tu chon che do hieu nang / quat cua hang laptop khi choi.','Bat NVIDIA Reflex trong CS2; chon V-Sync/G-SYNC theo man hinh cua ban.','Discord chi thoai: so sanh overlay tat/bat; giu lua chon tang toc phan cung ban da thu.','[4] luu uu tien moi lan mo; thoat han va mo lai CS2/Discord. Co the dong NetBoost.','[7] khoi phuc rieng uu tien, giu Windows/NVIDIA; mo lai ung dung sau do.','Giu nguyen FACEIT client, dich vu/driver Anti-Cheat; thu tat overlay khi bat AC.','Do cung benchmark 3 lan: CS2 + Discord, sau do them AC tren server thuong, chua queue FACEIT.','Uu tien khi mo la tuy chon Windows; khong bao dam tang FPS hay tuong thich FACEIT tren moi phien ban.')
     }
@@ -400,29 +422,44 @@ function Show-NetBoostCS2Plan {
         Write-Host ('  '+$step.Target+' -> '+$after)
     }
 }
+function Invoke-NetBoostCS2UiStep {
+    param([string]$Label,[scriptblock]$Action)
+    if(Get-Command Start-UiActivity -ErrorAction SilentlyContinue){
+        $act=Start-UiActivity -Label $Label -QuietWhenRedirected
+        try{& $Action}finally{Complete-UiActivity -Handle $act -Status Clear}
+    } else {
+        & $Action
+    }
+}
 function Show-NetBoostCS2Center {
     param([string]$ExePath,[scriptblock]$InputReader)
     $ui=Get-NetBoostCS2Text
+    $hasUi=[bool](Get-Command Write-MenuItem -ErrorAction SilentlyContinue)
     while($true){
+        if(Get-Command Test-NetBoostInteractiveConsole -ErrorAction SilentlyContinue){if(Test-NetBoostInteractiveConsole){try{Clear-Host}catch{}}}
         if(Get-Command Write-UiHeader -ErrorAction SilentlyContinue){Write-UiHeader $ui.Header 'Tools'}else{Write-Host $ui.Header -ForegroundColor Cyan}
-        Write-Host $ui.Persistent
-        foreach($pair in @(@('1',$ui.Preview),@('2',$ui.Apply),@('3',$ui.Restore),@('4',$ui.Priority),@('5',$ui.Audit),@('6',$ui.Tips),@('7',$ui.PriorityRestore),@('0',$ui.Back))){Write-Host ('  ['+$pair[0]+'] '+$pair[1])}
-        $choice=if($InputReader){[string](& $InputReader $ui.Choice)}else{Read-Host $ui.Choice}
+        if(Get-Command Write-Line -ErrorAction SilentlyContinue){Write-Line "  $($ui.Persistent)" DarkGray;Write-Line ''}else{Write-Host $ui.Persistent}
+        foreach($pair in @(@('1',$ui.Preview,'Cyan'),@('2',$ui.Apply,'Green'),@('3',$ui.Restore,'Yellow'),@('4',$ui.Priority,'Green'),@('5',$ui.Audit,'Cyan'),@('6',$ui.Tips,'Cyan'),@('7',$ui.PriorityRestore,'Yellow'),@('0',$ui.Back,'Red'))){
+            if($hasUi){Write-MenuItem $pair[0] $pair[1] ([ConsoleColor]$pair[2]) 'Tools'}
+            else{Write-Host ('  ['+$pair[0]+'] '+$pair[1])}
+        }
+        Write-Host ''
+        $choice=if($InputReader){[string](& $InputReader $ui.Choice)}elseif(Get-Command Read-UiInput -ErrorAction SilentlyContinue){Read-UiInput $ui.Choice}else{Read-Host $ui.Choice}
         if($choice -eq '0'){return}
         try {
             $result=$null
             switch($choice){
-                '1' {$status=Get-NetBoostCS2Status -ExePath $ExePath;Show-NetBoostCS2Plan $status.Plan;Write-Host ('State: '+$status.Phase+' | Backup: '+$status.BackupPath);Write-Host ('Launch priority: '+$status.Priority.Phase+' | Backup: '+$status.Priority.BackupPath);$status.Priority.Observed|Format-Table -AutoSize|Out-Host}
-                '2' {$plan=Get-NetBoostCS2Plan -ExePath $ExePath;Show-NetBoostCS2Plan $plan;$confirmation=if($InputReader){[string](& $InputReader $ui.Confirm)}else{Read-Host $ui.Confirm};if($confirmation -ceq 'APPLY'){$result=Invoke-NetBoostCS2Optimize -ExePath $ExePath}else{Write-Host $ui.Cancelled}}
-                '3' {$result=Restore-NetBoostCS2All}
-                '4' {$plan=Get-NetBoostCS2PriorityPlan -ExePath $ExePath -IncludeDiscord;Show-NetBoostCS2Plan $plan;$confirmation=if($InputReader){[string](& $InputReader $ui.Confirm)}else{Read-Host $ui.Confirm};if($confirmation -ceq 'APPLY'){$result=Set-NetBoostCS2ProcessPriority -ExePath $ExePath -IncludeDiscord}else{Write-Host $ui.Cancelled}}
-                '5' {$path=if($InputReader){[string](& $InputReader $ui.Nip)}else{Read-Host $ui.Nip};$audit=Get-NetBoostNipAudit -Path $path.Trim('"');$audit|ConvertTo-Json -Depth 8|Write-Host}
-                '6' {foreach($line in $ui.TipLines){Write-Host ('  - '+$line)}}
-                '7' {$result=Restore-NetBoostCS2Priority}
-                default {Write-Host 'Invalid choice.'}
+                '1' {$status=Invoke-NetBoostCS2UiStep $ui.BusyStatus {Get-NetBoostCS2Status -ExePath $ExePath};Show-NetBoostCS2Plan $status.Plan;Write-Host ('State: '+$status.Phase+' | Backup: '+$status.BackupPath);Write-Host ('Launch priority: '+$status.Priority.Phase+' | Backup: '+$status.Priority.BackupPath);$status.Priority.Observed|Format-Table -AutoSize|Out-Host}
+                '2' {$plan=Invoke-NetBoostCS2UiStep $ui.BusyPlan {Get-NetBoostCS2Plan -ExePath $ExePath};Show-NetBoostCS2Plan $plan;$confirmation=if($InputReader){[string](& $InputReader $ui.Confirm)}elseif(Get-Command Read-UiInput -ErrorAction SilentlyContinue){Read-UiInput $ui.Confirm}else{Read-Host $ui.Confirm};if($confirmation -ceq 'APPLY'){$result=Invoke-NetBoostCS2UiStep $ui.BusyApply {Invoke-NetBoostCS2Optimize -ExePath $ExePath}}else{if(Get-Command Write-Status -ErrorAction SilentlyContinue){Write-Status Warning $ui.Cancelled}else{Write-Host $ui.Cancelled}}}
+                '3' {$result=Invoke-NetBoostCS2UiStep $ui.BusyRestore {Restore-NetBoostCS2All}}
+                '4' {$plan=Invoke-NetBoostCS2UiStep $ui.BusyPriorityPlan {Get-NetBoostCS2PriorityPlan -ExePath $ExePath -IncludeDiscord};Show-NetBoostCS2Plan $plan;$confirmation=if($InputReader){[string](& $InputReader $ui.Confirm)}elseif(Get-Command Read-UiInput -ErrorAction SilentlyContinue){Read-UiInput $ui.Confirm}else{Read-Host $ui.Confirm};if($confirmation -ceq 'APPLY'){$result=Invoke-NetBoostCS2UiStep $ui.BusyPriority {Set-NetBoostCS2ProcessPriority -ExePath $ExePath -IncludeDiscord}}else{if(Get-Command Write-Status -ErrorAction SilentlyContinue){Write-Status Warning $ui.Cancelled}else{Write-Host $ui.Cancelled}}}
+                '5' {$path=if($InputReader){[string](& $InputReader $ui.Nip)}elseif(Get-Command Read-UiInput -ErrorAction SilentlyContinue){Read-UiInput $ui.Nip}else{Read-Host $ui.Nip};$audit=Invoke-NetBoostCS2UiStep $ui.BusyAudit {Get-NetBoostNipAudit -Path $path.Trim('"')};$audit|ConvertTo-Json -Depth 8|Write-Host}
+                '6' {foreach($line in $ui.TipLines){if(Get-Command Write-Line -ErrorAction SilentlyContinue){Write-Line ('  - '+$line) Cyan}else{Write-Host ('  - '+$line)}}}
+                '7' {$result=Invoke-NetBoostCS2UiStep $ui.BusyPriorityRestore {Restore-NetBoostCS2Priority}}
+                default {if(Get-Command Write-Status -ErrorAction SilentlyContinue){Write-Status Error 'Invalid choice.'}else{Write-Host 'Invalid choice.'}}
             }
-            if($null -ne $result){if($result.Success){Write-Host ($ui.Saved+$result.BackupPath) -ForegroundColor Green;if($result.Effective){Write-Host $result.Effective}}else{Write-Host ($ui.Failed+($result.Errors -join '; ')) -ForegroundColor Red}}
-        } catch {Write-Host ($ui.Failed+$_.Exception.Message) -ForegroundColor Red}
-        if(-not $InputReader){[void](Read-Host 'Enter')}
+            if($null -ne $result){if($result.Success){if(-not [string]::IsNullOrWhiteSpace($result.BackupPath)){if(Get-Command Write-Status -ErrorAction SilentlyContinue){Write-Status Ok ($ui.Saved+$result.BackupPath)}else{Write-Host ($ui.Saved+$result.BackupPath) -ForegroundColor Green};if($result.Effective){Write-Host $result.Effective}}elseif($result.PSObject.Properties['Message'] -and $result.Message){if(Get-Command Write-Status -ErrorAction SilentlyContinue){Write-Status Ok $result.Message}else{Write-Host $result.Message -ForegroundColor Green}}else{if(Get-Command Write-Status -ErrorAction SilentlyContinue){Write-Status Ok $ui.Saved}else{Write-Host $ui.Saved -ForegroundColor Green};if($result.Effective){Write-Host $result.Effective}}}else{if(Get-Command Write-Status -ErrorAction SilentlyContinue){Write-Status Error ($ui.Failed+($result.Errors -join '; '))}else{Write-Host ($ui.Failed+($result.Errors -join '; ')) -ForegroundColor Red}}}
+        } catch {if(Get-Command Write-Status -ErrorAction SilentlyContinue){Write-Status Error ($ui.Failed+$_.Exception.Message)}else{Write-Host ($ui.Failed+$_.Exception.Message) -ForegroundColor Red}}
+        if(-not $InputReader){if(Get-Command Pause-Back -ErrorAction SilentlyContinue){Pause-Back}else{[void](Read-Host 'Enter')}}
     }
 }

@@ -57,8 +57,9 @@ function Test-CleanupLockedError {
         return $false
     }
 
-    $exception = $ErrorRecord.Exception
-    if ($exception -is [System.IO.IOException] -or $exception -is [System.UnauthorizedAccessException]) {
+    $exception = $ErrorRecord.Exception.GetBaseException()
+    if (($exception.HResult -band 0xffff) -in @(5, 32, 33)) { return $true }
+    if ($exception -is [System.UnauthorizedAccessException]) {
         return $true
     }
 
@@ -82,7 +83,8 @@ function Format-CleanupLogPath {
     }
 
     try {
-        $leaf = Split-Path -Path $Path -Leaf
+        $trimmed = $Path.TrimEnd('\', '/')
+        $leaf = [IO.Path]::GetFileName($trimmed)
         if ([string]::IsNullOrWhiteSpace($leaf)) {
             return '[path hidden]'
         }
@@ -90,6 +92,31 @@ function Format-CleanupLogPath {
     } catch {
         return '[path hidden]'
     }
+}
+
+function Format-CleanupErrorMessage {
+    param(
+        [string]$Message,
+        [string]$Path = ''
+    )
+
+    if ([string]::IsNullOrWhiteSpace($Message) -or $script:DetailedCleanupLogs -or [string]::IsNullOrWhiteSpace($Path)) {
+        return $Message
+    }
+
+    $sanitized = $Message
+    try {
+        $maskedPath = Format-CleanupLogPath -Path $Path
+        $normalized = $Path.TrimEnd('\', '/')
+        if ($normalized) {
+            $sanitized = [regex]::Replace($sanitized, [regex]::Escape($normalized), $maskedPath, [Text.RegularExpressions.RegexOptions]::IgnoreCase)
+            $parent = [IO.Path]::GetDirectoryName($normalized)
+            if ($parent) {
+                $sanitized = [regex]::Replace($sanitized, [regex]::Escape($parent), '...', [Text.RegularExpressions.RegexOptions]::IgnoreCase)
+            }
+        }
+    } catch {}
+    return $sanitized
 }
 
 function Write-CleanupEvent {
@@ -104,43 +131,36 @@ function Write-CleanupEvent {
         [switch]$ItemEvent
     )
 
-    $isItem = $ItemEvent -or $Level -in @('DELETE_OK', 'DELETE_DIR', 'SKIP_LOCKED')
-    if ($isItem -and (Test-CleanupItemDisplaySkipped)) { return }
-
-    $event = [ordered]@{
-        timestamp = (Get-Date).ToString('o')
-        level = $Level
-        message = $Message
+    if ($script:UiInteractiveLineActive) { Clear-UiInteractiveLine }
+    if ($null -ne $script:CleanupRunStats -and $TargetId -and ($Level -eq 'WARN' -or $Level -eq 'ERROR' -or $Level -eq 'SKIP_LOCKED')) {
+        [void]$script:CleanupRunStats.WarnedTargets.Add($TargetId)
+    }
+    $isItem = $ItemEvent.IsPresent -or $Level -eq 'DELETE_OK' -or $Level -eq 'DELETE_DIR' -or $Level -eq 'SKIP_LOCKED'
+    if ($isItem -and $null -ne $script:CleanupDisplayState) {
+        if ($script:CleanupDisplayState.Muted) { return }
+        if (Test-CleanupItemDisplaySkipped) { return }
     }
 
-    if (-not [string]::IsNullOrWhiteSpace($TargetId)) {
-        $event.targetId = $TargetId
-    }
-    if (-not [string]::IsNullOrWhiteSpace($TargetLabel)) {
-        $event.targetLabel = $TargetLabel
-    }
-    $displayPath = Format-CleanupLogPath -Path $Path
+    $timestamp = [datetime]::Now.ToString('o')
+    $displayPath = ''
     if (-not [string]::IsNullOrWhiteSpace($Path)) {
-        $event.path = $displayPath
-    }
-    if ($null -ne $Bytes) {
-        $event.bytes = [int64]$Bytes
-    }
-
-    $pathText = ''
-    if (-not [string]::IsNullOrWhiteSpace($displayPath)) {
-        $pathText = (' path="{0}"' -f $displayPath)
-    }
-    $sizeText = ''
-    if ($null -ne $Bytes) {
-        $sizeText = (' bytes={0}' -f $Bytes)
-    }
-    $targetText = ''
-    if (-not [string]::IsNullOrWhiteSpace($TargetId)) {
-        $targetText = (' target={0}' -f $TargetId)
+        if ($script:DetailedCleanupLogs -or $Path -eq 'Recycle Bin') {
+            $displayPath = $Path
+        } else {
+            try {
+                $leaf = [IO.Path]::GetFileName($Path.TrimEnd('\', '/'))
+                $displayPath = if ([string]::IsNullOrWhiteSpace($leaf)) { '[path hidden]' } else { ('...\{0}' -f $leaf) }
+            } catch {
+                $displayPath = '[path hidden]'
+            }
+        }
     }
 
-    Write-Line ("[{0}] {1}{2}{3}{4} {5}" -f $event.timestamp, $Level, $targetText, $pathText, $sizeText, $Message) Gray
+    $pathText = if (-not [string]::IsNullOrWhiteSpace($displayPath)) { (' path="{0}"' -f $displayPath) } else { '' }
+    $sizeText = if ($null -ne $Bytes) { (' bytes={0}' -f $Bytes) } else { '' }
+    $targetText = if (-not [string]::IsNullOrWhiteSpace($TargetId)) { (' target={0}' -f $TargetId) } else { '' }
+
+    Write-Line ("[{0}] {1}{2}{3}{4} {5}" -f $timestamp, $Level, $targetText, $pathText, $sizeText, $Message) Gray
 }
 
 function New-CleanupTargetDefinition {
@@ -198,22 +218,27 @@ function Get-CleanupSteamShaderCachePaths {
 
 function Get-CleanupTargetDefinitions {
     $local = $env:LOCALAPPDATA
+    $windowsTemp = Join-Path $env:SystemRoot 'Temp'
+    $fontCache = Join-Path $env:SystemRoot 'ServiceProfiles\LocalService\AppData\Local\FontCache'
+    $prefetch = Join-Path $env:SystemRoot 'Prefetch'
+    $errorReports = Join-Path $env:ProgramData 'Microsoft\Windows\WER'
+    $tempLabel = if ($Language -eq 'EN') { 'User Temp' } else { 'Temp nguoi dung' }
     return @(
-        New-CleanupTargetDefinition -Id 'user-temp' -Label 'Temp nguoi dung' -DisplayPath '%TEMP%' -Paths @($env:TEMP) -Risk 'low' -RequiresConfirmation $false -SafeMinAgeMinutes 1440 -DeepMinAgeMinutes 60 -Description 'User temporary files; safe mode preserves the newest 24 hours'
-        New-CleanupTargetDefinition -Id 'windows-temp' -Label 'Windows Temp' -DisplayPath 'C:\Windows\Temp' -Paths @('C:\Windows\Temp') -Risk 'low' -RequiresConfirmation $false -SafeMinAgeMinutes 1440 -DeepMinAgeMinutes 60 -Description 'Windows temporary files; safe mode preserves the newest 24 hours'
+        New-CleanupTargetDefinition -Id 'user-temp' -Label $tempLabel -DisplayPath '%TEMP%' -Paths @($env:TEMP) -Risk 'low' -RequiresConfirmation $false -SafeMinAgeMinutes 1440 -DeepMinAgeMinutes 60 -Description 'User temporary files; safe mode preserves the newest 24 hours'
+        New-CleanupTargetDefinition -Id 'windows-temp' -Label 'Windows Temp' -DisplayPath $windowsTemp -Paths @($windowsTemp) -Risk 'low' -RequiresConfirmation $false -SafeMinAgeMinutes 1440 -DeepMinAgeMinutes 60 -Description 'Windows temporary files; safe mode preserves the newest 24 hours'
         New-CleanupTargetDefinition -Id 'directx-cache' -Label 'DirectX Shader Cache' -DisplayPath (Join-Path $local 'D3DSCache') -Paths @((Join-Path $local 'D3DSCache')) -Risk 'medium' -RequiresConfirmation $false -Description 'DirectX shader cache'
         New-CleanupTargetDefinition -Id 'nvidia-cache' -Label 'NVIDIA DXCache / GLCache / NV_Cache' -DisplayPath (Join-Path $local 'NVIDIA') -Paths @((Join-Path $local 'NVIDIA\DXCache'), (Join-Path $local 'NVIDIA\GLCache'), (Join-Path $local 'NVIDIA\NV_Cache')) -Risk 'medium' -RequiresConfirmation $false -Description 'NVIDIA shader caches'
         New-CleanupTargetDefinition -Id 'steam-cache' -Label 'Steam shader cache' -DisplayPath 'Steam shader cache' -Paths @(Get-CleanupSteamShaderCachePaths) -Risk 'medium' -RequiresConfirmation $false -Description 'Steam shader cache'
         New-CleanupTargetDefinition -Id 'crash-dumps' -Label 'Crash dumps' -DisplayPath (Join-Path $local 'CrashDumps') -Paths @((Join-Path $local 'CrashDumps')) -Risk 'high' -RequiresConfirmation $true -Description 'Application crash dump files'
-        New-CleanupTargetDefinition -Id 'thumbnails' -Label 'Thumbnail cache' -DisplayPath (Join-Path $local 'Microsoft\Windows\Explorer') -Paths @((Join-Path $local 'Microsoft\Windows\Explorer')) -Risk 'low' -RequiresConfirmation $false -Description 'Windows thumbnail cache'
+        New-CleanupTargetDefinition -Id 'thumbnails' -Label 'Thumbnail cache' -DisplayPath (Join-Path $local 'Microsoft\Windows\Explorer') -Paths @((Join-Path $local 'Microsoft\Windows\Explorer')) -Risk 'low' -RequiresConfirmation $false -IncludePatterns @('thumbcache_*.db') -Description 'Windows thumbnail cache databases'
         New-CleanupTargetDefinition -Id 'inet-cache' -Label 'INetCache' -DisplayPath (Join-Path $local 'Microsoft\Windows\INetCache') -Paths @((Join-Path $local 'Microsoft\Windows\INetCache')) -Risk 'low' -RequiresConfirmation $false -Description 'Windows INetCache'
         New-CleanupTargetDefinition -Id 'recycle-bin' -Label 'Recycle Bin' -DisplayPath 'Recycle Bin' -Paths @() -Risk 'high' -RequiresConfirmation $true -Action 'recycle-bin' -Description 'Windows Recycle Bin'
         New-CleanupTargetDefinition -Id 'component-store' -Label 'Windows Component Store' -DisplayPath 'DISM /StartComponentCleanup' -Paths @() -Risk 'medium' -RequiresConfirmation $true -Action 'component-store' -DeepOnly $true -Description 'Supported Windows component cleanup via DISM; ResetBase is never used'
         New-CleanupTargetDefinition -Id 'delivery-optimization' -Label 'Delivery Optimization cache' -DisplayPath 'Windows Delivery Optimization cache' -Paths @() -Risk 'low' -RequiresConfirmation $false -Action 'delivery-optimization' -Description 'Supported Delivery Optimization cache cleanup; pinned files are preserved'
         New-CleanupTargetDefinition -Id 'windows-update-downloads' -Label 'Windows Update downloads' -DisplayPath '%SystemRoot%\SoftwareDistribution\Download' -Paths @() -Risk 'high' -RequiresConfirmation $true -Action 'windows-update-downloads' -DeepOnly $true -Description 'Downloaded Windows Update packages; estimate unavailable; running wuauserv and BITS services are restored to their original states'
-        New-CleanupTargetDefinition -Id 'windows-font-cache' -Label 'Windows Font Cache' -DisplayPath 'C:\Windows\ServiceProfiles\LocalService\AppData\Local\FontCache' -Paths @('C:\Windows\ServiceProfiles\LocalService\AppData\Local\FontCache') -Risk 'low' -RequiresConfirmation $false -Description 'Windows local font cache files'
-        New-CleanupTargetDefinition -Id 'windows-prefetch' -Label 'Windows Prefetch (old .pf only)' -DisplayPath 'C:\Windows\Prefetch\*.pf' -Paths @('C:\Windows\Prefetch') -Risk 'medium' -RequiresConfirmation $true -DeepOnly $true -SafeMinAgeMinutes 43200 -DeepMinAgeMinutes 43200 -IncludePatterns @('*.pf') -ExcludePathSegments @('ReadyBoot') -Description 'Optional deep cleanup of .pf files older than 30 days; ReadyBoot and Layout.ini are preserved'
-        New-CleanupTargetDefinition -Id 'windows-error-reports' -Label 'Windows Error Reports' -DisplayPath 'C:\ProgramData\Microsoft\Windows\WER' -Paths @('C:\ProgramData\Microsoft\Windows\WER') -Risk 'low' -RequiresConfirmation $false -SafeMinAgeMinutes 1440 -DeepMinAgeMinutes 60 -Description 'Windows error report files'
+        New-CleanupTargetDefinition -Id 'windows-font-cache' -Label 'Windows Font Cache' -DisplayPath $fontCache -Paths @($fontCache) -Risk 'low' -RequiresConfirmation $false -Description 'Windows local font cache files'
+        New-CleanupTargetDefinition -Id 'windows-prefetch' -Label 'Windows Prefetch (old .pf only)' -DisplayPath (Join-Path $prefetch '*.pf') -Paths @($prefetch) -Risk 'medium' -RequiresConfirmation $true -DeepOnly $true -SafeMinAgeMinutes 43200 -DeepMinAgeMinutes 43200 -IncludePatterns @('*.pf') -ExcludePathSegments @('ReadyBoot') -Description 'Optional deep cleanup of .pf files older than 30 days; ReadyBoot and Layout.ini are preserved'
+        New-CleanupTargetDefinition -Id 'windows-error-reports' -Label 'Windows Error Reports' -DisplayPath $errorReports -Paths @($errorReports) -Risk 'low' -RequiresConfirmation $false -SafeMinAgeMinutes 1440 -DeepMinAgeMinutes 60 -Description 'Windows error report files'
     )
 }
 
@@ -258,11 +283,30 @@ function Invoke-CleanupTargetSet {
 
     $selected = @(Resolve-CleanupTargetSelection -TargetIds $TargetIds -Deep $Deep -Confirmed $Confirmed)
     $previousDisplayState = $script:CleanupDisplayState
+    $previousRunStats = $script:CleanupRunStats
     $script:CleanupDisplayState = New-CleanupDisplayState -KeyReader $DisplayKeyReader
+    $script:CleanupRunStats = @{
+        Targets = $selected.Count
+        FilesChecked = 0
+        DirsChecked = 0
+        FilesDeleted = 0
+        DirsDeleted = 0
+        FilesPreserved = 0
+        FilesFailed = 0
+        DirsFailed = 0
+        WarnedTargets = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    }
     try {
         $index = 0
+        $isInteractive = [bool]((Get-Command Test-NetBoostInteractiveConsole -ErrorAction SilentlyContinue) -and (Test-NetBoostInteractiveConsole))
+        $hasUiAct = [bool](Get-Command Start-UiActivity -ErrorAction SilentlyContinue)
         foreach ($target in $selected) {
             $index++
+            Write-Line ($T.CleanTarget -f $index, $selected.Count, $target.label) Cyan
+            if ($isInteractive -and $selected.Count -gt 1) {
+                $barText = Format-UiProgressBar -Current $index -Total $selected.Count -Width 18
+                Write-Line ("  {0} ({1}/{2})" -f $barText, $index, $selected.Count) DarkCyan
+            }
             if ($null -ne $OnTargetStart) {
                 & $OnTargetStart $target $index $selected.Count
             }
@@ -270,10 +314,13 @@ function Invoke-CleanupTargetSet {
             switch ($target.action) {
                 'recycle-bin' {
                     Write-CleanupEvent -Level INFO -TargetId $target.id -TargetLabel $target.label -Path 'Recycle Bin' -Message 'Clearing Recycle Bin'
+                    $binAct = if ($hasUiAct) { Start-UiActivity -Label $T.UiEmptyingBin -QuietWhenRedirected } else { $null }
                     try {
                         Clear-RecycleBin -Force -ErrorAction Stop
+                        if ($binAct) { Complete-UiActivity -Handle $binAct -Status Clear }
                         Write-CleanupEvent -Level SUMMARY -TargetId $target.id -TargetLabel $target.label -Path 'Recycle Bin' -Message 'Recycle Bin cleanup completed'
                     } catch {
+                        if ($binAct) { Complete-UiActivity -Handle $binAct -Status Clear }
                         Write-CleanupEvent -Level WARN -TargetId $target.id -TargetLabel $target.label -Path 'Recycle Bin' -Message $_.Exception.Message
                     }
                 }
@@ -288,13 +335,22 @@ function Invoke-CleanupTargetSet {
                 }
                 default {
                     $minAgeMinutes = if ($Deep) { $target.deepMinAgeMinutes } else { $target.safeMinAgeMinutes }
+                    if ($target.paths.Count -eq 0) {
+                        Write-CleanupEvent -Level INFO -TargetId $target.id -Message $T.CleanNoPaths
+                    }
                     foreach ($path in @($target.paths)) {
                         Remove-FolderContents -Path $path -Label $target.label -MinAgeMinutes $minAgeMinutes -IncludePatterns $target.includePatterns -ExcludePathSegments $target.excludePathSegments -TargetId $target.id
                     }
                 }
             }
         }
+        if ($selected.Count -gt 1) {
+            $s = $script:CleanupRunStats
+            Write-Line ($T.CleanGroupSummary -f $s.FilesChecked, $s.DirsChecked, $s.FilesDeleted, $s.DirsDeleted, $s.FilesPreserved, $s.FilesFailed, $s.DirsFailed, $s.WarnedTargets.Count) Magenta
+        }
+        Write-Line ($T.CleanRunEnd -f $selected.Count) Cyan
     } finally {
         $script:CleanupDisplayState = $previousDisplayState
+        $script:CleanupRunStats = $previousRunStats
     }
 }

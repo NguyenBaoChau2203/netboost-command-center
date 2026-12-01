@@ -152,6 +152,7 @@ function Select-NetBoostDebloatRelease {
 }
 
 function Get-NetBoostDebloatRelease {
+    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
     for ($page = 1; $page -le 5; $page++) {
         $response = Invoke-RestMethod -Uri "https://api.github.com/repos/Raphire/Win11Debloat/releases?per_page=100&page=$page" `
             -Headers @{ 'User-Agent' = 'NetBoost-Command-Center'; Accept = 'application/vnd.github+json' } -TimeoutSec 15 -ErrorAction Stop
@@ -197,7 +198,14 @@ function Invoke-NetBoostDebloatSelection {
         Write-Status Warning $action.Notice
         if ([string](& $ReadInput $text.Confirm) -ine 'y') { Write-Status Warning $text.Cancelled; return 'cancelled' }
     }
-    & $ActionInvoker $action.Action $Installation $Release | Out-Null
+    $act = if (Get-Command Start-UiActivity -ErrorAction SilentlyContinue) {
+        Start-UiActivity -Label "$($action.Label)..." -QuietWhenRedirected
+    } else { $null }
+    try {
+        & $ActionInvoker $action.Action $Installation $Release | Out-Null
+    } finally {
+        if ($act) { Complete-UiActivity -Handle $act -Status Clear }
+    }
     return 'completed'
 }
 
@@ -229,19 +237,28 @@ function Install-NetBoostDebloatRelease {
     $pending = Join-Path $packages ('.pending-' + [guid]::NewGuid().ToString('N'))
     Assert-NetBoostDebloatPath $work -Parent $tempParent
     [void](New-Item -ItemType Directory -Path $work -ErrorAction Stop)
+    $debloatText = Get-NetBoostDebloatText
+    $instAct = if (Get-Command Start-UiActivity -ErrorAction SilentlyContinue) {
+        Start-UiActivity -Label $debloatText.Downloading -Total 4 -QuietWhenRedirected
+    } else { $null }
     try {
-        Write-Status Info (Get-NetBoostDebloatText).Downloading
+        Write-Status Info $debloatText.Downloading
+        if ($instAct) { Update-UiActivity -Handle $instAct -Current 1 -Total 4 -Label "[1/4] $($debloatText.Downloading)" }
         $archive = Join-Path $work 'Win11Debloat.zip'
+        [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
         Invoke-WebRequest -UseBasicParsing -Uri $Release.AssetUrl -OutFile $archive -TimeoutSec 120 -ErrorAction Stop
+        if ($instAct) { Update-UiActivity -Handle $instAct -Current 2 -Total 4 -Label '[2/4] SHA-256...' }
         if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256 -ErrorAction Stop).Hash -ine $Release.Sha256) {
             throw 'Win11Debloat ZIP SHA-256 mismatch. No package was installed.'
         }
+        if ($instAct) { Update-UiActivity -Handle $instAct -Current 3 -Total 4 -Label '[3/4] Expand-Archive...' }
         $extract = Join-Path $work 'extracted'
         Expand-Archive -LiteralPath $archive -DestinationPath $extract -ErrorAction Stop
         $entries = @(Get-ChildItem -LiteralPath $extract -Filter Win11Debloat.ps1 -Recurse -File -ErrorAction Stop)
         if ($entries.Count -ne 1) { throw 'Unexpected Win11Debloat ZIP layout.' }
         $package = Get-NetBoostDebloatPackage $entries[0].DirectoryName
         if (-not $package -or $package.VersionText -cne $Release.Tag) { throw 'The Win11Debloat package version does not match its release.' }
+        if ($instAct) { Update-UiActivity -Handle $instAct -Current 4 -Total 4 -Label '[4/4] Staging package...' }
         $files = @(Get-ChildItem -LiteralPath $package.Root -Recurse -File -Force -ErrorAction Stop | ForEach-Object {
             Assert-NetBoostDebloatPath $_.FullName -Parent $package.Root
             $_.FullName.Substring($package.Root.TrimEnd('\').Length + 1)
@@ -256,6 +273,7 @@ function Install-NetBoostDebloatRelease {
         Assert-NetBoostDebloatPath $target -Parent $packages
         Move-Item -LiteralPath $pending -Destination $target -ErrorAction Stop
     } finally {
+        if ($instAct) { Complete-UiActivity -Handle $instAct -Status Clear }
         Remove-NetBoostDebloatTemporaryDirectory $pending $packages '.pending-'
         Remove-NetBoostDebloatTemporaryDirectory $work $tempParent 'netboost-debloat-'
     }
@@ -343,14 +361,20 @@ function Show-NetBoostDebloatCenter {
         [scriptblock]$PauseAction = { Pause-Back }
     )
     $release = $null; $checkError = $null; $checkRelease = $true
+    $hasUi = [bool](Get-Command Start-UiActivity -ErrorAction SilentlyContinue)
     while ($true) {
         $text = Get-NetBoostDebloatText
         if ($checkRelease) {
-            Write-Status Info $text.Checking
+            $relAct = if ($hasUi) { Start-UiActivity -Label $text.Checking -QuietWhenRedirected } else { $null }
+            if (-not $relAct -or -not $relAct.Interactive) { Write-Status Info $text.Checking }
             try { $release = & $ReleaseReader; $checkError = $null } catch { $release = $null; $checkError = $_.Exception.Message }
+            finally { if ($relAct) { Complete-UiActivity -Handle $relAct -Status Clear } }
             $checkRelease = $false
         }
+        $scanAct = if ($hasUi) { Start-UiActivity -Label $text.Title -QuietWhenRedirected } else { $null }
         try { $installation = & $InstallationReader } catch { Write-Status Error ('{0}: {1}' -f $text.Failed, $_.Exception.Message); return }
+        finally { if ($scanAct) { Complete-UiActivity -Handle $scanAct -Status Clear } }
+        if ($hasUi -and (Test-NetBoostInteractiveConsole)) { try { Clear-Host } catch {} }
         Write-UiHeader $text.Title 'Tools'
         Write-Line $text.Source DarkGray
         Write-Line $text.DataNotice Yellow

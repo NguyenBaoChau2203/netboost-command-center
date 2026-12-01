@@ -13,9 +13,9 @@ using System.Windows.Forms;
 [assembly: AssemblyCompany("NetBoost")]
 [assembly: AssemblyProduct("NetBoost Command Center")]
 [assembly: AssemblyCopyright("Copyright (c) 2026 NetBoost contributors")]
-[assembly: AssemblyVersion("1.2.1.0")]
-[assembly: AssemblyFileVersion("1.2.1.0")]
-[assembly: AssemblyInformationalVersion("1.2.1")]
+[assembly: AssemblyVersion("1.2.2.0")]
+[assembly: AssemblyFileVersion("1.2.2.0")]
+[assembly: AssemblyInformationalVersion("1.2.2")]
 
 namespace NetBoostLauncher
 {
@@ -30,6 +30,15 @@ namespace NetBoostLauncher
             {
                 string executablePath = Assembly.GetExecutingAssembly().Location;
                 string applicationRoot = Path.GetDirectoryName(executablePath);
+
+                string scriptPath = ResolveScriptPath(applicationRoot);
+                if (!File.Exists(scriptPath))
+                {
+                    ShowError(
+                        "Không tìm thấy thành phần PowerShell của NetBoost:\n\n" + scriptPath +
+                        "\n\nHãy giải nén đầy đủ gói phát hành rồi chạy lại.");
+                    return 2;
+                }
 
                 if (!IsAdministrator())
                 {
@@ -46,15 +55,6 @@ namespace NetBoostLauncher
                         }
                         throw;
                     }
-                }
-
-                string scriptPath = ResolveScriptPath(applicationRoot);
-                if (!File.Exists(scriptPath))
-                {
-                    ShowError(
-                        "Không tìm thấy thành phần PowerShell của NetBoost:\n\n" + scriptPath +
-                        "\n\nHãy giải nén đầy đủ gói phát hành rồi chạy lại.");
-                    return 2;
                 }
 
                 return RunProcessAndWait(

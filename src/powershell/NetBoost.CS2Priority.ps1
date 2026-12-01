@@ -129,5 +129,5 @@ function Restore-NetBoostCS2All {
     if(-not $System){$System=Get-NetBoostCS2System}
     $priority=Restore-NetBoostCS2Priority -BackupRoot $PriorityBackupRoot -System $System
     $preset=Restore-NetBoostCS2 -BackupRoot $BackupRoot -System $System
-    return [pscustomobject]@{Success=($priority.Success -and $preset.Success);Errors=@($priority.Errors)+@($preset.Errors);BackupPath=(@($preset.BackupPath,$priority.BackupPath)|Where-Object{$_}) -join '; ';Priority=$priority;Preparation=$preset;Effective='Restart CS2 and Discord for restored launch priorities'}
+    return [pscustomobject]@{Success=($priority.Success -and $preset.Success);Errors=@($priority.Errors)+@($preset.Errors);BackupPath=(@($preset.BackupPath,$priority.BackupPath)|Where-Object{$_}) -join '; ';Message=if(-not $priority.BackupPath -and -not $preset.BackupPath -and $preset.PSObject.Properties['Message']){$preset.Message}else{''};Priority=$priority;Preparation=$preset;Effective=if($priority.BackupPath){'Restart CS2 and Discord for restored launch priorities'}else{''}}
 }

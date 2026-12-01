@@ -31,10 +31,13 @@ function Get-NetBoostNetworkThrottleText {
             OptFailed        = "Failed to optimize network settings: {0}"
             RestoreSuccess   = "Successfully restored network settings from backup: {0}"
             RestoreFailed    = "Failed to restore network settings: {0}"
-            RestoreDefault   = "Restored network settings to Windows standard defaults."
-            NoBackupFound    = "No previous backup found at {0}. Resetting to Windows standard defaults."
+            AlreadyRestored  = "This backup has already been restored. Current settings were preserved."
             BackupSaved      = "Configuration backup saved to: {0}"
             ActionCancelled  = "Operation cancelled."
+            ScanningStatus   = "Auditing Windows network throttling settings..."
+            OptimizingStatus = "Applying network throughput optimizations..."
+            RestoringStatus  = "Restoring network settings from backup..."
+            HealthLabel      = "Throughput Health"
             HardwareNotice   = "Link Speed is hardware-dependent (check LAN cable or switch port if capped at 100 Mbps)."
             ItemNti          = "Multimedia Network Throttling (NetworkThrottlingIndex)"
             ItemNtiDesc      = "Default 10 throttles network packets during audio/video playback"
@@ -71,10 +74,13 @@ function Get-NetBoostNetworkThrottleText {
         OptFailed        = "Khong the toi uu thiet lap mang: {0}"
         RestoreSuccess   = "Da khoi phuc thanh cong thiet lap tu ban sao luu: {0}"
         RestoreFailed    = "Khong the khoi phuc thiet lap mang: {0}"
-        RestoreDefault   = "Da khoi phuc thiet lap ve mac dinh chuan cua Windows."
-        NoBackupFound    = "Khong tim thay file sao luu tai {0}. Dang dat ve mac dinh Windows."
+        AlreadyRestored  = "Ban sao luu nay da duoc khoi phuc. Da giu nguyen cau hinh hien tai."
         BackupSaved      = "Da sao luu cau hinh hien tai vao: {0}"
         ActionCancelled  = "Da huy thao tac."
+        ScanningStatus   = "Dang kiem tra cac thiet lap bop nghen bang thong..."
+        OptimizingStatus = "Dang toi uu hoa bang thong mang Windows..."
+        RestoringStatus  = "Dang khoi phuc cau hinh mang tu backup..."
+        HealthLabel      = "Muc toi uu mang"
         HardwareNotice   = "Toc do link card mang phu thuoc phan cung (kiem tra day LAN neu chi nhan 100 Mbps)."
         ItemNti          = "Windows Multimedia Network Throttling (NetworkThrottlingIndex)"
         ItemNtiDesc      = "Mac dinh 10 bop goi tin mang khi dang phat am thanh/media"
@@ -97,6 +103,7 @@ function Get-NetworkThrottleDefinitions {
     return @(
         [pscustomobject]@{
             Id          = 'network-throttling-index'
+            StateKey    = 'NetworkThrottlingIndex'
             Name        = 'NetworkThrottlingIndex'
             OptimalVal  = [uint32]::MaxValue
             DefaultVal  = 10
@@ -106,6 +113,7 @@ function Get-NetworkThrottleDefinitions {
         },
         [pscustomobject]@{
             Id          = 'system-responsiveness'
+            StateKey    = 'SystemResponsiveness'
             Name        = 'SystemResponsiveness'
             OptimalVal  = 10
             DefaultVal  = 20
@@ -115,6 +123,8 @@ function Get-NetworkThrottleDefinitions {
         },
         [pscustomobject]@{
             Id          = 'tcp-autotuning'
+            StateKey    = 'AutoTuningLevel'
+            NetshOption = 'autotuninglevel'
             Name        = 'TCP AutoTuning'
             OptimalVal  = 'Normal'
             DefaultVal  = 'Normal'
@@ -122,6 +132,8 @@ function Get-NetworkThrottleDefinitions {
         },
         [pscustomobject]@{
             Id          = 'receive-side-scaling'
+            StateKey    = 'RSS'
+            NetshOption = 'rss'
             Name        = 'RSS'
             OptimalVal  = 'Enabled'
             DefaultVal  = 'Enabled'
@@ -138,6 +150,7 @@ function Get-NetworkThrottleDefinitions {
         },
         [pscustomobject]@{
             Id          = 'delivery-optimization'
+            StateKey    = 'DODownloadMode'
             Name        = 'DODownloadMode'
             OptimalVal  = 0
             DefaultVal  = $null
@@ -160,6 +173,30 @@ function Get-NetworkThrottleDefaultBackupPath {
     return (Join-Path $baseDir 'backup-network-throttle.json')
 }
 
+function Assert-NetworkThrottleState {
+    param($State)
+
+    $properties = if ($State -is [hashtable]) { $State.Keys } else { $State.PSObject.Properties.Name }
+    $dwords = @('NetworkThrottlingIndex', 'SystemResponsiveness', 'NonBestEffortLimit', 'DODownloadMode')
+    foreach ($key in ($dwords + @('AutoTuningLevel', 'RSS'))) {
+        if ($key -notin $properties) { throw "Backup state is missing required property: $key" }
+    }
+    foreach ($key in $dwords) {
+        $value = $State.$key
+        if ($null -eq $value) { continue }
+        if (($value -isnot [int] -and $value -isnot [long] -and $value -isnot [uint32]) -or
+            [decimal]$value -lt [int]::MinValue -or [decimal]$value -gt [uint32]::MaxValue) {
+            throw "Invalid DWORD in backup: $key"
+        }
+    }
+    if ($State.AutoTuningLevel -isnot [string] -or $State.AutoTuningLevel -notin @('Disabled','HighlyRestricted','Restricted','Normal','Experimental')) {
+        throw 'Original TCP auto-tuning level is not recoverable.'
+    }
+    if ($State.RSS -isnot [string] -or $State.RSS -notin @('Enabled','Disabled')) {
+        throw 'Original RSS state is not recoverable.'
+    }
+}
+
 function Test-NetworkThrottleBackupFile {
     param([string]$Path)
 
@@ -177,27 +214,30 @@ function Test-NetworkThrottleBackupFile {
             return @{ Valid = $false; Error = "Backup file is missing 'State' payload" }
         }
         $stateObj = $parsed.State
-        $propNames = if ($stateObj -is [hashtable]) { @($stateObj.Keys) } else { @($stateObj.PSObject.Properties.Name) }
-        $requiredKeys = @('NetworkThrottlingIndex', 'SystemResponsiveness', 'AutoTuningLevel', 'RSS', 'NonBestEffortLimit', 'DODownloadMode')
-        foreach ($k in $requiredKeys) {
-            if ($propNames -notcontains $k) {
-                return @{ Valid = $false; Error = "Backup state is missing required property: $k" }
-            }
-        }
+        Assert-NetworkThrottleState $stateObj
         foreach ($key in @('NetworkThrottlingIndex','SystemResponsiveness','NonBestEffortLimit','DODownloadMode')) {
             $value=$stateObj.$key
-            if($null -ne $value -and (($value -isnot [int] -and $value -isnot [long] -and $value -isnot [uint32]) -or [decimal]$value -lt 0 -or [decimal]$value -gt [uint32]::MaxValue)) {
-                return @{ Valid=$false; Error="Invalid DWORD in backup: $key" }
+            if ($null -ne $value -and [long]$value -lt 0) {
+                $stateObj.$key = ([int64]$value -band 4294967295L)
             }
-        }
-        if($stateObj.AutoTuningLevel -isnot [string] -or $stateObj.AutoTuningLevel -notin @('Disabled','HighlyRestricted','Restricted','Normal','Experimental')) {
-            return @{ Valid=$false; Error='Original TCP auto-tuning level is not recoverable.' }
-        }
-        if($stateObj.RSS -isnot [string] -or $stateObj.RSS -notin @('Enabled','Disabled')) {
-            return @{ Valid=$false; Error='Original RSS state is not recoverable.' }
         }
         if($parsed.PSObject.Properties.Name -contains 'Restored' -and $parsed.Restored -isnot [bool]) {
             return @{ Valid=$false; Error='Invalid backup lifecycle flag.' }
+        }
+        if ($parsed.PSObject.Properties['ChangedSettings'] -or $parsed.PSObject.Properties['PendingSetting']) {
+            $owned = @(Get-NetworkThrottleDefinitions | Where-Object StateKey | Select-Object -ExpandProperty StateKey)
+            if ($parsed.ChangedSettings -isnot [array] -or -not $parsed.PSObject.Properties['PendingSetting']) {
+                throw 'Invalid network change journal.'
+            }
+            $seen = @{}
+            foreach ($key in $parsed.ChangedSettings) {
+                if ($key -isnot [string] -or $key -notin $owned -or $seen.ContainsKey($key)) { throw 'Invalid changed setting.' }
+                $seen[$key] = $true
+            }
+            $pending = $parsed.PendingSetting
+            if ($null -ne $pending -and ($pending -isnot [string] -or $pending -notin $owned -or $seen.ContainsKey($pending) -or $parsed.Restored)) {
+                throw 'Invalid pending setting.'
+            }
         }
         $isRestored = ($parsed.PSObject.Properties.Name -contains 'Restored' -and $parsed.Restored -eq $true)
         return @{ Valid = $true; Restored = $isRestored; Parsed = $parsed }
@@ -246,9 +286,11 @@ function Get-LiveNetworkThrottleState {
     if (Test-Path -LiteralPath $mmPath) {
         try {
             $nti = Get-ItemPropertyValue -LiteralPath $mmPath -Name 'NetworkThrottlingIndex' -ErrorAction SilentlyContinue
-            if ($null -ne $nti) { $state.NetworkThrottlingIndex = [int64]$nti }
+            if ($null -ne $nti) { $state.NetworkThrottlingIndex = [int64]$nti -band 4294967295L }
+        } catch {}
+        try {
             $sr = Get-ItemPropertyValue -LiteralPath $mmPath -Name 'SystemResponsiveness' -ErrorAction SilentlyContinue
-            if ($null -ne $sr) { $state.SystemResponsiveness = [int64]$sr }
+            if ($null -ne $sr) { $state.SystemResponsiveness = [int64]$sr -band 4294967295L }
         } catch {}
     }
 
@@ -286,7 +328,7 @@ function Get-LiveNetworkThrottleState {
     if (Test-Path -LiteralPath $qosPath) {
         try {
             $limit = Get-ItemPropertyValue -LiteralPath $qosPath -Name 'NonBestEffortLimit' -ErrorAction SilentlyContinue
-            if ($null -ne $limit) { $state.NonBestEffortLimit = [int64]$limit }
+            if ($null -ne $limit) { $state.NonBestEffortLimit = [int64]$limit -band 4294967295L }
         } catch {}
     }
 
@@ -295,7 +337,7 @@ function Get-LiveNetworkThrottleState {
     if (Test-Path -LiteralPath $doPath) {
         try {
             $dom = Get-ItemPropertyValue -LiteralPath $doPath -Name 'DODownloadMode' -ErrorAction SilentlyContinue
-            if ($null -ne $dom) { $state.DODownloadMode = [int64]$dom }
+            if ($null -ne $dom) { $state.DODownloadMode = [int64]$dom -band 4294967295L }
         } catch {}
     }
 
@@ -473,7 +515,7 @@ function Get-NetworkThrottleStatus {
     # 7. Link Speed
     $link = [string]$state.LinkSpeed
     $linkStatus = 'Optimal'
-    if ($link -match '100 Mbps') {
+    if ($link -match '(?i)(^|\D)(10|100)\s*Mbps\b') {
         $linkStatus = 'Warning'
     }
     $items.Add([pscustomobject]@{
@@ -500,10 +542,12 @@ function Get-NetworkThrottleStatus {
 function Backup-NetworkThrottleState {
     param(
         [hashtable]$State,
-        [string]$Path
+        [string]$Path,
+        [switch]$TrackChanges
     )
 
-    # If backup already exists at this path, validate it
+    # A retry may capture newly changed settings in the active journal.
+    Assert-NetworkThrottleState $State
     if (Test-Path -LiteralPath $Path) {
         $validation = Test-NetworkThrottleBackupFile -Path $Path
         if (-not $validation.Valid) {
@@ -526,14 +570,11 @@ function Backup-NetworkThrottleState {
         Restored  = $false
         State     = $State
     }
+    if ($TrackChanges) {
+        $backupPayload | Add-Member -NotePropertyName ChangedSettings -NotePropertyValue @()
+        $backupPayload | Add-Member -NotePropertyName PendingSetting -NotePropertyValue $null
+    }
 
-    # Validate the snapshot before it can authorize changes, including live Unknown reads.
-    $validationPath=Join-Path ([IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($Path))) ('.validate-' + [guid]::NewGuid().ToString('N') + '.json')
-    try {
-        Write-NetBoostJsonFile -Path $validationPath -Value $backupPayload -NoOverwrite
-        $check=Test-NetworkThrottleBackupFile -Path $validationPath
-        if(-not $check.Valid){ throw $check.Error }
-    } finally { if([IO.File]::Exists($validationPath)){ [IO.File]::Delete($validationPath) } }
     Write-NetBoostJsonFile -Path $Path -Value $backupPayload
 
     # Immediately verify written file exists and can be parsed
@@ -542,330 +583,148 @@ function Backup-NetworkThrottleState {
     }
 }
 
-function Optimize-NetworkThrottle {
-    param(
-        [hashtable]$StateOverride = $null,
-        [string]$BackupFilePath = $null,
-        [bool]$ApplyChanges = $true
-    )
+function Set-NetworkThrottleValue {
+    param($Definition, $Value, [hashtable]$StateOverride)
 
-    $targetBackup = if ($BackupFilePath) { $BackupFilePath } else { Get-NetworkThrottleDefaultBackupPath }
-    $currentState = if ($StateOverride) { $StateOverride } else { Get-LiveNetworkThrottleState }
+    if ($null -ne $StateOverride) {
+        $StateOverride[$Definition.StateKey] = $Value
+        return
+    }
+    if ($Definition.Type -eq 'NetTcp') {
+        $argument = '{0}={1}' -f $Definition.NetshOption, $Value
+        $output = & netsh int tcp set global $argument 2>&1
+        if ($LASTEXITCODE -ne 0) { throw "netsh $argument failed: $output" }
+        return
+    }
+    if ($null -eq $Value) {
+        $failure = Remove-RegistryPropertySafely -LiteralPath $Definition.RegPath -Name $Definition.RegName
+        if ($failure) { throw $failure }
+        return
+    }
+    if (-not (Test-Path -LiteralPath $Definition.RegPath)) {
+        New-Item -Path $Definition.RegPath -Force -ErrorAction Stop | Out-Null
+    }
+    # Windows PowerShell's Registry provider expects a signed Int32 for a DWORD.
+    $dword = [BitConverter]::ToInt32([BitConverter]::GetBytes([uint32]$Value), 0)
+    Set-ItemProperty -LiteralPath $Definition.RegPath -Name $Definition.RegName -Value $dword -Type DWord -Force -ErrorAction Stop
+}
 
-    if(-not $ApplyChanges){ return [pscustomobject]@{ Success=$true; Errors=@(); BackupPath=$targetBackup; State=$currentState; DryRun=$true } }
+function Invoke-NetworkThrottleChange {
+    param([hashtable]$StateOverride, [string]$BackupFilePath, [bool]$ApplyChanges = $true, [switch]$Restore)
 
-    # Save initial baseline backup before applying (blocking check)
+    $target = if ($BackupFilePath) { [IO.Path]::GetFullPath($BackupFilePath) } else { Get-NetworkThrottleDefaultBackupPath }
+    $result = [pscustomobject]@{
+        Success = $false
+        Errors = @()
+        BackupPath = $target
+        RestoredFromBackup = $false
+        AlreadyRestored = $false
+        State = $StateOverride
+    }
+    $lock = $null
     try {
-        Backup-NetworkThrottleState -State $currentState -Path $targetBackup
+        if (-not $ApplyChanges) {
+            if ($null -eq $StateOverride) { $result.State = Get-LiveNetworkThrottleState }
+            $result | Add-Member -NotePropertyName DryRun -NotePropertyValue $true
+            $result.Success = $true
+            return $result
+        }
+        if ($Restore -and -not [IO.File]::Exists($target)) { throw 'No network backup found.' }
+        if ($null -eq $StateOverride -and (Get-Command Ensure-Admin -ErrorAction SilentlyContinue)) { Ensure-Admin }
+        [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($target))
+        $lock = [IO.File]::Open("$target.lock", 'OpenOrCreate', 'ReadWrite', 'None')
+
+        if ($Restore) {
+            $backup = Test-NetworkThrottleBackupFile -Path $target
+            if (-not $backup.Valid) { throw "Invalid network backup: $($backup.Error)" }
+            if ($backup.Restored) {
+                $result.AlreadyRestored = $true
+                $result.Success = $true
+                return $result
+            }
+        }
+        if ($null -eq $StateOverride) { $result.State = Get-LiveNetworkThrottleState }
+        if (-not $Restore) {
+            Backup-NetworkThrottleState -State $result.State -Path $target -TrackChanges
+            $backup = Test-NetworkThrottleBackupFile -Path $target
+            if (-not $backup.Valid) { throw $backup.Error }
+        }
+
+        $journal = $backup.Parsed
+        $tracksChanges = $null -ne $journal.PSObject.Properties['ChangedSettings']
+        $settings = @(Get-NetworkThrottleDefinitions | Where-Object StateKey)
+        # Reconcile an interrupted write before another setting can claim the pending slot.
+        if ($journal.PendingSetting) {
+            $key = $journal.PendingSetting
+            $setting = $settings | Where-Object StateKey -eq $key
+            if ($result.State[$key] -eq $setting.OptimalVal) { $journal.ChangedSettings = @($journal.ChangedSettings) + $key }
+            elseif ($result.State[$key] -ne $journal.State.$key) { throw "Interrupted change to $key conflicts with its current value." }
+            $journal.PendingSetting = $null
+            Write-NetBoostJsonFile -Path $target -Value $journal
+        }
+        $expected = @{}
+        foreach ($setting in $settings) {
+            $key = $setting.StateKey
+            $current = $result.State[$key]
+            $value = $setting.OptimalVal
+            if ($Restore) {
+                if ($tracksChanges -and $key -notin $journal.ChangedSettings) { continue }
+                $value = $journal.State.$key
+                # Older backups only recorded a baseline. Restrict them to plausible NetBoost changes.
+                if (-not $tracksChanges -and $value -eq $setting.OptimalVal) { continue }
+                if ($current -eq $value) { continue }
+                if ($current -ne $setting.OptimalVal) {
+                    $result.Errors += "Restore skipped $key because its value differs from both the backup and the NetBoost setting."
+                    continue
+                }
+            }
+            if ($current -eq $value) { continue }
+            $recordChange = -not $Restore -and $tracksChanges -and $key -notin $journal.ChangedSettings
+            if ($recordChange) {
+                $journal.State | Add-Member -NotePropertyName $key -NotePropertyValue $current -Force
+                $journal.PendingSetting = $key
+                Write-NetBoostJsonFile -Path $target -Value $journal
+            }
+            try {
+                Set-NetworkThrottleValue -Definition $setting -Value $value -StateOverride $StateOverride
+                $expected[$key] = $value
+            } catch {
+                $result.Errors += ('{0}: {1}' -f $key, $_.Exception.Message)
+                if ($recordChange) { break }
+                continue
+            }
+            if ($recordChange) {
+                $journal.ChangedSettings = @($journal.ChangedSettings) + $key
+                $journal.PendingSetting = $null
+                Write-NetBoostJsonFile -Path $target -Value $journal
+            }
+        }
+        if ($null -eq $StateOverride) { $result.State = Get-LiveNetworkThrottleState }
+        foreach ($key in $expected.Keys) {
+            if ($result.State[$key] -ne $expected[$key]) { $result.Errors += "Verification failed for $key." }
+        }
+        if ($Restore -and $result.Errors.Count -eq 0) {
+            $result.RestoredFromBackup = $true
+            $journal | Add-Member -NotePropertyName Restored -NotePropertyValue $true -Force
+            Write-NetBoostJsonFile -Path $target -Value $journal
+        }
+        $result.Success = $result.Errors.Count -eq 0
     } catch {
-        return [pscustomobject]@{
-            Success    = $false
-            Errors     = @("Backup creation/verification failed: $($_.Exception.Message)")
-            BackupPath = $targetBackup
-            State      = $currentState
-        }
+        $result.Errors += $_.Exception.Message
+    } finally {
+        if ($lock) { $lock.Dispose() }
     }
+    return $result
+}
 
-    if ($StateOverride) {
-        $StateOverride.NetworkThrottlingIndex = [uint32]::MaxValue
-        $StateOverride.SystemResponsiveness   = 10
-        $StateOverride.AutoTuningLevel        = 'Normal'
-        $StateOverride.RSS                    = 'Enabled'
-        # QoS is not a fixed bandwidth loss; preserve voice/media reservations.
-        $StateOverride.DODownloadMode         = 0
-        return [pscustomobject]@{
-            Success        = $true
-            Errors         = @()
-            BackupPath     = $targetBackup
-            State          = $StateOverride
-        }
-    }
-
-    $capturedErrors = [Collections.Generic.List[string]]::new()
-
-    if ($ApplyChanges) {
-        if (Get-Command Ensure-Admin -ErrorAction SilentlyContinue) {
-            Ensure-Admin
-        }
-
-        # 1. NetworkThrottlingIndex & SystemResponsiveness
-        $mmPath = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile'
-        try {
-            if (-not (Test-Path -LiteralPath $mmPath)) {
-                New-Item -Path $mmPath -Force -ErrorAction Stop | Out-Null
-            }
-            Set-ItemProperty -LiteralPath $mmPath -Name 'NetworkThrottlingIndex' -Value ([uint32]::MaxValue) -Type DWord -Force -ErrorAction Stop
-        } catch {
-            $capturedErrors.Add("NetworkThrottlingIndex write failed: $($_.Exception.Message)")
-        }
-
-        try {
-            Set-ItemProperty -LiteralPath $mmPath -Name 'SystemResponsiveness' -Value ([uint32]10) -Type DWord -Force -ErrorAction Stop
-        } catch {
-            $capturedErrors.Add("SystemResponsiveness write failed: $($_.Exception.Message)")
-        }
-
-        # Preserve QoS policy; reservable bandwidth is not an always-active cap.
-
-        # 3. Delivery Optimization DODownloadMode = 0 (HTTP only, disable P2P upload)
-        $doPath = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\DeliveryOptimization\Config'
-        try {
-            if (-not (Test-Path -LiteralPath $doPath)) {
-                New-Item -Path $doPath -Force -ErrorAction Stop | Out-Null
-            }
-            Set-ItemProperty -LiteralPath $doPath -Name 'DODownloadMode' -Value ([uint32]0) -Type DWord -Force -ErrorAction Stop
-        } catch {
-            $capturedErrors.Add("DODownloadMode write failed: $($_.Exception.Message)")
-        }
-
-        # 4. TCP Window Auto-Tuning & RSS
-        try {
-            $netshTune = netsh int tcp set global autotuninglevel=normal 2>&1
-            if ($LASTEXITCODE -ne 0) {
-                $capturedErrors.Add("netsh autotuninglevel failed: $netshTune")
-            }
-        } catch {
-            $capturedErrors.Add("netsh autotuninglevel exception: $($_.Exception.Message)")
-        }
-
-        try {
-            $netshRss = netsh int tcp set global rss=enabled 2>&1
-            if ($LASTEXITCODE -ne 0) {
-                $capturedErrors.Add("netsh rss failed: $netshRss")
-            }
-        } catch {
-            $capturedErrors.Add("netsh rss exception: $($_.Exception.Message)")
-        }
-    }
-
-    $isSuccess = ($capturedErrors.Count -eq 0)
-    return [pscustomobject]@{
-        Success    = $isSuccess
-        Errors     = @($capturedErrors)
-        BackupPath = $targetBackup
-        State      = (Get-LiveNetworkThrottleState)
-    }
+function Optimize-NetworkThrottle {
+    param([hashtable]$StateOverride = $null, [string]$BackupFilePath = $null, [bool]$ApplyChanges = $true)
+    Invoke-NetworkThrottleChange @PSBoundParameters
 }
 
 function Restore-NetworkThrottle {
-    param(
-        [hashtable]$StateOverride = $null,
-        [string]$BackupFilePath = $null,
-        [bool]$ApplyChanges = $true
-    )
-
-    $targetBackup = if ($BackupFilePath) { $BackupFilePath } else { Get-NetworkThrottleDefaultBackupPath }
-    $restoredFromBackup = $false
-    $savedState = $null
-    $currentState = if ($StateOverride) { $StateOverride } else { Get-LiveNetworkThrottleState }
-
-    if(-not $ApplyChanges){ return [pscustomobject]@{ Success=$true; Errors=@(); RestoredFromBackup=$false; BackupPath=$targetBackup; State=$currentState; DryRun=$true } }
-
-    if(-not(Test-Path -LiteralPath $targetBackup -PathType Leaf)){
-        return [pscustomobject]@{Success=$false;Errors=@('No network backup found. Restore did not change any settings.');RestoredFromBackup=$false;BackupPath=$targetBackup;State=$currentState}
-    }
-
-    if (Test-Path -LiteralPath $targetBackup) {
-        $backupCheck = Test-NetworkThrottleBackupFile -Path $targetBackup
-        if (-not $backupCheck.Valid) {
-            return [pscustomobject]@{
-                Success            = $false
-                Errors             = @("Backup file at '$targetBackup' is invalid or corrupt: $($backupCheck.Error)")
-                RestoredFromBackup = $false
-                BackupPath         = $targetBackup
-                State              = $currentState
-            }
-        }
-        $savedState = $backupCheck.Parsed.State
-        $restoredFromBackup = $true
-    }
-
-    if ($StateOverride) {
-        if ($restoredFromBackup -and $savedState) {
-            $StateOverride.NetworkThrottlingIndex = $savedState.NetworkThrottlingIndex
-            $StateOverride.SystemResponsiveness   = $savedState.SystemResponsiveness
-            $StateOverride.AutoTuningLevel        = $savedState.AutoTuningLevel
-            $StateOverride.RSS                    = $savedState.RSS
-            $StateOverride.NonBestEffortLimit     = $savedState.NonBestEffortLimit
-            $StateOverride.DODownloadMode         = $savedState.DODownloadMode
-        } else {
-            # Windows standard defaults (unconfigured properties set to $null)
-            $StateOverride.NetworkThrottlingIndex = 10
-            $StateOverride.SystemResponsiveness   = 20
-            $StateOverride.AutoTuningLevel        = 'Normal'
-            $StateOverride.RSS                    = 'Enabled'
-            $StateOverride.NonBestEffortLimit     = $null
-            $StateOverride.DODownloadMode         = $null
-        }
-
-        # Mark backup as restored if a valid backup existed
-        if ($restoredFromBackup -and (Test-Path -LiteralPath $targetBackup)) {
-            try {
-                $backupPayload = [pscustomobject]@{
-                    Timestamp = (Get-Date -Format 'o')
-                    Restored  = $true
-                    State     = $savedState
-                }
-                Write-NetBoostJsonFile -Path $targetBackup -Value $backupPayload
-            } catch {
-                return [pscustomobject]@{ Success=$false; Errors=@("Settings restored but backup completion could not be saved: $($_.Exception.Message)"); RestoredFromBackup=$true; BackupPath=$targetBackup; State=$StateOverride }
-            }
-        }
-
-        return [pscustomobject]@{
-            Success            = $true
-            Errors             = @()
-            RestoredFromBackup = $restoredFromBackup
-            BackupPath         = $targetBackup
-            State              = $StateOverride
-        }
-    }
-
-    $capturedErrors = [Collections.Generic.List[string]]::new()
-
-    if ($ApplyChanges) {
-        if (Get-Command Ensure-Admin -ErrorAction SilentlyContinue) {
-            Ensure-Admin
-        }
-
-        $mmPath = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile'
-        $qosPath = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\Psched'
-        $doPath = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\DeliveryOptimization\Config'
-
-        if ($restoredFromBackup -and $savedState) {
-            # 1. NetworkThrottlingIndex
-            try {
-                if ($null -ne $savedState.NetworkThrottlingIndex) {
-                    Set-ItemProperty -LiteralPath $mmPath -Name 'NetworkThrottlingIndex' -Value ([uint32]$savedState.NetworkThrottlingIndex) -Type DWord -Force -ErrorAction Stop
-                } else {
-                    $err = Remove-RegistryPropertySafely -LiteralPath $mmPath -Name 'NetworkThrottlingIndex'
-                    if ($err) { $capturedErrors.Add($err) }
-                }
-            } catch {
-                $capturedErrors.Add("Restore NetworkThrottlingIndex failed: $($_.Exception.Message)")
-            }
-
-            # 2. SystemResponsiveness
-            try {
-                if ($null -ne $savedState.SystemResponsiveness) {
-                    Set-ItemProperty -LiteralPath $mmPath -Name 'SystemResponsiveness' -Value ([uint32]$savedState.SystemResponsiveness) -Type DWord -Force -ErrorAction Stop
-                } else {
-                    $err = Remove-RegistryPropertySafely -LiteralPath $mmPath -Name 'SystemResponsiveness'
-                    if ($err) { $capturedErrors.Add($err) }
-                }
-            } catch {
-                $capturedErrors.Add("Restore SystemResponsiveness failed: $($_.Exception.Message)")
-            }
-
-            # 3. NonBestEffortLimit
-            try {
-                if ($null -ne $savedState.NonBestEffortLimit) {
-                    Set-ItemProperty -LiteralPath $qosPath -Name 'NonBestEffortLimit' -Value ([uint32]$savedState.NonBestEffortLimit) -Type DWord -Force -ErrorAction Stop
-                } else {
-                    $err = Remove-RegistryPropertySafely -LiteralPath $qosPath -Name 'NonBestEffortLimit'
-                    if ($err) { $capturedErrors.Add($err) }
-                }
-            } catch {
-                $capturedErrors.Add("Restore NonBestEffortLimit failed: $($_.Exception.Message)")
-            }
-
-            # 4. DODownloadMode
-            try {
-                if ($null -ne $savedState.DODownloadMode) {
-                    Set-ItemProperty -LiteralPath $doPath -Name 'DODownloadMode' -Value ([uint32]$savedState.DODownloadMode) -Type DWord -Force -ErrorAction Stop
-                } else {
-                    $err = Remove-RegistryPropertySafely -LiteralPath $doPath -Name 'DODownloadMode'
-                    if ($err) { $capturedErrors.Add($err) }
-                }
-            } catch {
-                $capturedErrors.Add("Restore DODownloadMode failed: $($_.Exception.Message)")
-            }
-
-            # 5. TCP Settings
-            $targetTune = if ($savedState.AutoTuningLevel -and $savedState.AutoTuningLevel -ne 'Unknown') { $savedState.AutoTuningLevel } else { 'normal' }
-            try {
-                $netshTune = netsh int tcp set global autotuninglevel=$targetTune 2>&1
-                if ($LASTEXITCODE -ne 0) {
-                    $capturedErrors.Add("netsh restore autotuninglevel failed: $netshTune")
-                }
-            } catch {
-                $capturedErrors.Add("netsh restore autotuninglevel exception: $($_.Exception.Message)")
-            }
-
-            $targetRss = if ($savedState.RSS -and $savedState.RSS -ne 'Unknown') { $savedState.RSS } else { 'enabled' }
-            try {
-                $netshRss = netsh int tcp set global rss=$targetRss 2>&1
-                if ($LASTEXITCODE -ne 0) {
-                    $capturedErrors.Add("netsh restore rss failed: $netshRss")
-                }
-            } catch {
-                $capturedErrors.Add("netsh restore rss exception: $($_.Exception.Message)")
-            }
-        } else {
-            # Restore to standard Windows defaults when no backup exists
-            try {
-                Set-ItemProperty -LiteralPath $mmPath -Name 'NetworkThrottlingIndex' -Value ([uint32]10) -Type DWord -Force -ErrorAction Stop
-            } catch {
-                $capturedErrors.Add("Default restore NetworkThrottlingIndex failed: $($_.Exception.Message)")
-            }
-
-            try {
-                Set-ItemProperty -LiteralPath $mmPath -Name 'SystemResponsiveness' -Value ([uint32]20) -Type DWord -Force -ErrorAction Stop
-            } catch {
-                $capturedErrors.Add("Default restore SystemResponsiveness failed: $($_.Exception.Message)")
-            }
-
-            $errQos = Remove-RegistryPropertySafely -LiteralPath $qosPath -Name 'NonBestEffortLimit'
-            if ($errQos) { $capturedErrors.Add("Default restore NonBestEffortLimit failed: $errQos") }
-
-            # Remove DODownloadMode to allow Windows to use its OS default mode (not forcing mode 3)
-            $errDo = Remove-RegistryPropertySafely -LiteralPath $doPath -Name 'DODownloadMode'
-            if ($errDo) { $capturedErrors.Add("Default restore DODownloadMode failed: $errDo") }
-
-            try {
-                $netshTune = netsh int tcp set global autotuninglevel=normal 2>&1
-                if ($LASTEXITCODE -ne 0) {
-                    $capturedErrors.Add("netsh default autotuninglevel failed: $netshTune")
-                }
-            } catch {
-                $capturedErrors.Add("netsh default autotuninglevel exception: $($_.Exception.Message)")
-            }
-
-            try {
-                $netshRss = netsh int tcp set global rss=enabled 2>&1
-                if ($LASTEXITCODE -ne 0) {
-                    $capturedErrors.Add("netsh default rss failed: $netshRss")
-                }
-            } catch {
-                $capturedErrors.Add("netsh default rss exception: $($_.Exception.Message)")
-            }
-        }
-    }
-
-    $isSuccess = ($capturedErrors.Count -eq 0)
-
-    # Mark backup as restored if restore was completely successful
-    if ($isSuccess -and $restoredFromBackup -and (Test-Path -LiteralPath $targetBackup)) {
-        try {
-            $backupPayload = [pscustomobject]@{
-                Timestamp = (Get-Date -Format 'o')
-                Restored  = $true
-                State     = $savedState
-            }
-            Write-NetBoostJsonFile -Path $targetBackup -Value $backupPayload
-        } catch {
-            $isSuccess=$false
-            $capturedErrors.Add("Settings restored but backup completion could not be saved: $($_.Exception.Message)")
-        }
-    }
-
-    return [pscustomobject]@{
-        Success            = $isSuccess
-        Errors             = @($capturedErrors)
-        RestoredFromBackup = $restoredFromBackup
-        BackupPath         = $targetBackup
-        State              = (Get-LiveNetworkThrottleState)
-    }
+    param([hashtable]$StateOverride = $null, [string]$BackupFilePath = $null, [bool]$ApplyChanges = $true)
+    Invoke-NetworkThrottleChange @PSBoundParameters -Restore
 }
 
 function Show-NetworkThrottleCenter {
@@ -874,14 +733,22 @@ function Show-NetworkThrottleCenter {
     )
 
     $ui = Get-NetBoostNetworkThrottleText
+    $hasUi = [bool](Get-Command Start-UiActivity -ErrorAction SilentlyContinue)
 
     while ($true) {
-        $status = Get-NetworkThrottleStatus
+        if (Get-Command Test-NetBoostInteractiveConsole -ErrorAction SilentlyContinue) {
+            if (Test-NetBoostInteractiveConsole) { try { Clear-Host } catch {} }
+        }
+        $scanAct = if ($hasUi) { Start-UiActivity -Label $ui.ScanningStatus -QuietWhenRedirected } else { $null }
+        try {
+            $status = Get-NetworkThrottleStatus
+        } finally {
+            if ($scanAct) { Complete-UiActivity -Handle $scanAct -Status Clear }
+        }
 
         if (Get-Command Write-UiHeader -ErrorAction SilentlyContinue) {
             Write-UiHeader $ui.Header 'Tools'
         } else {
-            Clear-Host
             Write-Host "=== $($ui.Header) ===" -ForegroundColor Cyan
         }
 
@@ -921,6 +788,17 @@ function Show-NetworkThrottleCenter {
         }
 
         Write-Host ''
+        $totalItems = @($status.Items).Count
+        $healthyCount = [Math]::Max(0, $totalItems - $status.IssuesCount)
+        if ($totalItems -gt 0 -and (Get-Command Format-UiProgressBar -ErrorAction SilentlyContinue)) {
+            $healthBar = Format-UiProgressBar -Current $healthyCount -Total $totalItems -Width 16
+            $healthColor = if ($status.IssuesCount -eq 0) { [ConsoleColor]::Green } else { [ConsoleColor]::Yellow }
+            if (Get-Command Write-Line -ErrorAction SilentlyContinue) {
+                Write-Line ("  {0,-18}: {1} ({2}/{3})" -f $ui.HealthLabel, $healthBar, $healthyCount, $totalItems) $healthColor
+            } else {
+                Write-Host ("  {0,-18}: {1} ({2}/{3})" -f $ui.HealthLabel, $healthBar, $healthyCount, $totalItems) -ForegroundColor $healthColor
+            }
+        }
         if ($status.IssuesCount -eq 0) {
             if (Get-Command Write-Status -ErrorAction SilentlyContinue) {
                 Write-Status Ok $ui.SummaryHealthy
@@ -957,12 +835,18 @@ function Show-NetworkThrottleCenter {
         switch ($choice) {
             '1' {
                 try {
-                    $res = Optimize-NetworkThrottle
+                    $optAct = if ($hasUi) { Start-UiActivity -Label $ui.OptimizingStatus -QuietWhenRedirected } else { $null }
+                    try {
+                        $res = Optimize-NetworkThrottle
+                    } finally {
+                        if ($optAct) { Complete-UiActivity -Handle $optAct -Status Clear }
+                    }
                     if ($res.Success) {
+                        $elapsedSuffix = if ($optAct -and (Get-Command Format-UiElapsed -ErrorAction SilentlyContinue)) { " ($(Format-UiElapsed $optAct.Stopwatch.Elapsed.TotalSeconds))" } else { '' }
                         if (Get-Command Write-Status -ErrorAction SilentlyContinue) {
-                            Write-Status Ok ($ui.OptSuccess -f $res.BackupPath)
+                            Write-Status Ok (($ui.OptSuccess -f $res.BackupPath) + $elapsedSuffix)
                         } else {
-                            Write-Host ($ui.OptSuccess -f $res.BackupPath) -ForegroundColor Green
+                            Write-Host (($ui.OptSuccess -f $res.BackupPath) + $elapsedSuffix) -ForegroundColor Green
                         }
                     } else {
                         $errSummary = $res.Errors -join '; '
@@ -979,20 +863,19 @@ function Show-NetworkThrottleCenter {
             }
             '2' {
                 try {
-                    $res = Restore-NetworkThrottle
+                    $resAct = if ($hasUi) { Start-UiActivity -Label $ui.RestoringStatus -QuietWhenRedirected } else { $null }
+                    try {
+                        $res = Restore-NetworkThrottle
+                    } finally {
+                        if ($resAct) { Complete-UiActivity -Handle $resAct -Status Clear }
+                    }
                     if ($res.Success) {
-                        if ($res.RestoredFromBackup) {
-                            if (Get-Command Write-Status -ErrorAction SilentlyContinue) {
-                                Write-Status Ok ($ui.RestoreSuccess -f $res.BackupPath)
-                            } else {
-                                Write-Host ($ui.RestoreSuccess -f $res.BackupPath) -ForegroundColor Green
-                            }
+                        $message = if ($res.AlreadyRestored) { $ui.AlreadyRestored } else { $ui.RestoreSuccess -f $res.BackupPath }
+                        $elapsedSuffix = if ($resAct -and -not $res.AlreadyRestored -and (Get-Command Format-UiElapsed -ErrorAction SilentlyContinue)) { " ($(Format-UiElapsed $resAct.Stopwatch.Elapsed.TotalSeconds))" } else { '' }
+                        if (Get-Command Write-Status -ErrorAction SilentlyContinue) {
+                            Write-Status Ok ($message + $elapsedSuffix)
                         } else {
-                            if (Get-Command Write-Status -ErrorAction SilentlyContinue) {
-                                Write-Status Ok $ui.RestoreDefault
-                            } else {
-                                Write-Host $ui.RestoreDefault -ForegroundColor Green
-                            }
+                            Write-Host ($message + $elapsedSuffix) -ForegroundColor Green
                         }
                     } else {
                         $errSummary = $res.Errors -join '; '
