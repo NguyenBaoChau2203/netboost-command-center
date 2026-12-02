@@ -108,7 +108,7 @@ $captured = [Collections.Generic.List[string]]::new()
         Write-UiHeader 'Test Header' 'Tools'
         Write-MenuItem '1' $T.Menu1 Green 'AutoDns'
         Write-Section 'Tools' Cyan
-        Assert-True (($captured -join "`n") -match 'NetBoost Command Center v1\.2\.2') 'Write-Header must display app version badge.'
+        Assert-True (($captured -join "`n") -match 'NetBoost Command Center v1\.3\.0') 'Write-Header must display app version badge.'
         Assert-True (@($captured | Where-Object { $_ -match '\[1\s*\]' }).Count -ge 1) 'Write-MenuItem must format item index.'
 
         # Simulate Unicode console formatting via helper overrides in child scope

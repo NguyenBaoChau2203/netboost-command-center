@@ -46,10 +46,10 @@ if (Test-Path -LiteralPath $testRoot) {
 
 try {
     $release = & $releaseBuilderPath -OutputDirectory $testRoot
-    $zipPath = Join-Path $testRoot 'NetBoost-Command-Center-v1.2.2.zip'
+    $zipPath = Join-Path $testRoot 'NetBoost-Command-Center-v1.3.0.zip'
     $checksumPath = "$zipPath.sha256"
 
-    Assert-True (Test-Path -LiteralPath $zipPath -PathType Leaf) 'release builder produces the v1.2.2 ZIP'
+    Assert-True (Test-Path -LiteralPath $zipPath -PathType Leaf) 'release builder produces the v1.3.0 ZIP'
     Assert-True (Test-Path -LiteralPath $checksumPath -PathType Leaf) 'release builder produces the SHA-256 file'
     Assert-Equal ([IO.Path]::GetFullPath($zipPath)) ([IO.Path]::GetFullPath($release.ZipPath)) 'release metadata identifies the ZIP'
 
@@ -57,15 +57,17 @@ try {
 
     $requiredFiles = @(
         'NetBoost Command Center.exe',
+        'bin\NetBoost.Gui.exe',
         'NetBoost_Command_Center.bat',
         'LICENSE',
         'README.md',
         'assets\brand\netboost-mochi-cat.ico',
         'assets\brand\netboost-mochi-cat.png',
-        'docs\releases\v1.2.2.md',
+        'docs\releases\v1.3.0.md',
         'docs\mole-cli.md',
         'docs\win11debloat-cli.md',
         'src\powershell\NetBoost_Command_Center.ps1',
+        'src\powershell\NetBoost.GuiBridge.ps1',
         'src\powershell\NetBoost.Ui.ps1',
         'src\powershell\NetBoost.Cleanup.ps1',
         'src\powershell\NetBoost.Mole.ps1',
@@ -100,10 +102,15 @@ try {
 
     $exePath = Join-Path $extractRoot 'NetBoost Command Center.exe'
     $version = [Diagnostics.FileVersionInfo]::GetVersionInfo($exePath)
-    Assert-Equal '1.2.2' $version.ProductVersion 'packaged EXE reports product version 1.2.2'
+    Assert-Equal '1.3.0' $version.ProductVersion 'packaged EXE reports product version 1.3.0'
+
+    $guiExePath = Join-Path $extractRoot 'bin\NetBoost.Gui.exe'
+    $guiVersion = [Diagnostics.FileVersionInfo]::GetVersionInfo($guiExePath)
+    Assert-Equal '1.3.0' $guiVersion.ProductVersion 'packaged GUI EXE reports product version 1.3.0'
 
     foreach ($relativePath in @(
         'src\powershell\NetBoost_Command_Center.ps1',
+        'src\powershell\NetBoost.GuiBridge.ps1',
         'src\powershell\NetBoost.Ui.ps1',
         'src\powershell\NetBoost.Cleanup.ps1',
         'src\powershell\NetBoost.Mole.ps1',
@@ -142,7 +149,7 @@ try {
 
     $actualHash = (Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
     $checksumLine = (Get-Content -LiteralPath $checksumPath -Raw).Trim()
-    Assert-Equal "$actualHash  NetBoost-Command-Center-v1.2.2.zip" $checksumLine 'checksum file matches the release ZIP'
+    Assert-Equal "$actualHash  NetBoost-Command-Center-v1.3.0.zip" $checksumLine 'checksum file matches the release ZIP'
     Assert-Equal $actualHash $release.Sha256 'release metadata reports the ZIP checksum'
 
     # Verify extracted portable ZIP executes reliably via NetBoost_Command_Center.bat
@@ -184,7 +191,7 @@ try {
 
     $batHelp = Invoke-BatchFile -WorkingDirectory $specialExtractRoot -ArgumentsLine '--help'
     Assert-Equal 0 $batHelp.ExitCode 'extracted BAT --help exits 0 from path with spaces and special characters'
-    Assert-True ($batHelp.Output.Contains('NetBoost Command Center v1.2.2')) 'extracted BAT --help prints version header'
+    Assert-True ($batHelp.Output.Contains('NetBoost Command Center v1.3.0')) 'extracted BAT --help prints version header'
 
     $batEnHelp = Invoke-BatchFile -WorkingDirectory $specialExtractRoot -ArgumentsLine '--lang en --help'
     Assert-Equal 0 $batEnHelp.ExitCode 'extracted BAT --lang en --help exits 0'
@@ -224,7 +231,7 @@ try {
 [pscustomobject]@{
     ok = $true
     assertions = $assertions
-    version = '1.2.2'
+    version = '1.3.0'
     exe = 'packaged'
     shortcut = 'verified'
     checksum = 'verified'
