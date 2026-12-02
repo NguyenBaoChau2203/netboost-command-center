@@ -18,6 +18,7 @@ Run these from the repository root in Windows PowerShell 5.1. Each suite uses di
 .\tests\mole-integration.ps1
 .\tests\win11debloat-integration.ps1
 .\tests\exe-launcher.ps1
+.\tests\gui-app.ps1
 .\tests\branding-assets.ps1
 .\tests\release-package.ps1
 ```
@@ -39,6 +40,7 @@ Run these from the repository root in Windows PowerShell 5.1. Each suite uses di
 | mole-integration | Version/channel detection, official release URLs/digests, install/update/uninstall confirmation, local ZIP fixtures and offline behavior |
 | win11debloat-integration | Dated releases, portable ownership, CLI/WhatIf arguments, update failures, unknown-file and registry-backup preservation |
 | exe-launcher | Windows argument round-trips, UAC process settings, exit codes, native EXE metadata and embedded icon |
+| gui-app | Native WPF GUI EXE compilation, PE subsystem, Mochi Cat icon/artwork embedding, Sakura Light/Dark Claymorphism contrast, STA MainWindow rendering, strict CONFIRM/APPLY gates, launcher GUI routing and PowerShell GuiBridge JSON contracts |
 | branding-assets | Canonical artwork/ICO, generated launcher and disposable Windows shortcut |
 | release-package | Terminal-only ZIP contents, required modules/guides, PowerShell parsing, shortcut and SHA-256 sidecar |
 

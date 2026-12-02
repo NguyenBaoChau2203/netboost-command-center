@@ -6,9 +6,10 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
-$version = '1.2.2'
+$version = '1.3.0'
 $repoRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
 $launcherBuilderPath = Join-Path $repoRoot 'tools\Build-NetBoostLauncher.ps1'
+$guiBuilderPath = Join-Path $repoRoot 'tools\Build-NetBoostGui.ps1'
 
 if ([string]::IsNullOrWhiteSpace($OutputDirectory)) {
     $resolvedOutputDirectory = Join-Path $repoRoot 'build\release'
@@ -40,15 +41,17 @@ foreach ($targetPath in @($stagePath, $zipPath, $checksumPath)) {
 
 $requiredInputs = @(
     $launcherBuilderPath,
+    $guiBuilderPath,
     (Join-Path $repoRoot 'NetBoost_Command_Center.bat'),
     (Join-Path $repoRoot 'LICENSE'),
     (Join-Path $repoRoot 'README.md'),
     (Join-Path $repoRoot 'assets\brand\netboost-mochi-cat.ico'),
     (Join-Path $repoRoot 'assets\brand\netboost-mochi-cat.png'),
-    (Join-Path $repoRoot 'docs\releases\v1.2.2.md'),
+    (Join-Path $repoRoot 'docs\releases\v1.3.0.md'),
     (Join-Path $repoRoot 'docs\mole-cli.md'),
     (Join-Path $repoRoot 'docs\win11debloat-cli.md'),
     (Join-Path $repoRoot 'src\powershell\NetBoost_Command_Center.ps1'),
+    (Join-Path $repoRoot 'src\powershell\NetBoost.GuiBridge.ps1'),
     (Join-Path $repoRoot 'src\powershell\NetBoost.Ui.ps1'),
     (Join-Path $repoRoot 'src\powershell\NetBoost.Cleanup.ps1'),
     (Join-Path $repoRoot 'src\powershell\NetBoost.Mole.ps1'),
@@ -84,6 +87,7 @@ foreach ($filePath in @($zipPath, $checksumPath)) {
 
 $stageDirectories = @(
     '',
+    'bin',
     'assets\brand',
     'assets\licenses',
     'docs\releases',
@@ -111,7 +115,7 @@ Copy-Item -LiteralPath `
     (Join-Path $repoRoot 'assets\brand\netboost-mochi-cat.png') `
     -Destination (Join-Path $stagePath 'assets\brand')
 
-Copy-Item -LiteralPath (Join-Path $repoRoot 'docs\releases\v1.2.2.md') `
+Copy-Item -LiteralPath (Join-Path $repoRoot 'docs\releases\v1.3.0.md') `
     -Destination (Join-Path $stagePath 'docs\releases')
 
 Copy-Item -LiteralPath (Join-Path $repoRoot 'docs\mole-cli.md') `
@@ -129,6 +133,7 @@ foreach ($source in $nativeSources) {
 
 Copy-Item -LiteralPath `
     (Join-Path $repoRoot 'src\powershell\NetBoost_Command_Center.ps1'), `
+    (Join-Path $repoRoot 'src\powershell\NetBoost.GuiBridge.ps1'), `
     (Join-Path $repoRoot 'src\powershell\NetBoost.Ui.ps1'), `
     (Join-Path $repoRoot 'src\powershell\NetBoost.Cleanup.ps1'), `
     (Join-Path $repoRoot 'src\powershell\NetBoost.Mole.ps1'), `
@@ -144,6 +149,7 @@ Copy-Item -LiteralPath (Join-Path $repoRoot 'tools\Create-NetBoostShortcut.ps1')
     -Destination (Join-Path $stagePath 'tools')
 
 & $launcherBuilderPath -OutputPath (Join-Path $stagePath 'NetBoost Command Center.exe') | Out-Null
+& $guiBuilderPath -OutputPath (Join-Path $stagePath 'bin\NetBoost.Gui.exe') | Out-Null
 
 Compress-Archive `
     -Path (Join-Path $stagePath '*') `

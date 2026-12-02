@@ -13,9 +13,9 @@ using System.Windows.Forms;
 [assembly: AssemblyCompany("NetBoost")]
 [assembly: AssemblyProduct("NetBoost Command Center")]
 [assembly: AssemblyCopyright("Copyright (c) 2026 NetBoost contributors")]
-[assembly: AssemblyVersion("1.2.2.0")]
-[assembly: AssemblyFileVersion("1.2.2.0")]
-[assembly: AssemblyInformationalVersion("1.2.2")]
+[assembly: AssemblyVersion("1.3.0.0")]
+[assembly: AssemblyFileVersion("1.3.0.0")]
+[assembly: AssemblyInformationalVersion("1.3.0")]
 
 namespace NetBoostLauncher
 {
@@ -57,14 +57,123 @@ namespace NetBoostLauncher
                     }
                 }
 
-                return RunProcessAndWait(
-                    CreatePowerShellStartInfo(applicationRoot, arguments));
+                return LaunchTargetProcess(applicationRoot, arguments);
             }
             catch (Exception exception)
             {
                 ShowError("Không thể khởi động NetBoost Command Center.\n\n" + exception.Message);
                 return 1;
             }
+        }
+
+        public static int LaunchTargetProcess(string applicationRoot, string[] arguments)
+        {
+            string[] targetArgs = StripLauncherModeArgs(arguments);
+            if (ShouldLaunchGui(arguments))
+            {
+                string guiPath = ResolveGuiPath(applicationRoot);
+                if (File.Exists(guiPath))
+                {
+                    return RunProcessAndWait(CreateGuiStartInfo(applicationRoot, targetArgs));
+                }
+            }
+
+            return RunProcessAndWait(
+                CreatePowerShellStartInfo(applicationRoot, targetArgs));
+        }
+
+        public static string ResolveGuiPath(string applicationRoot)
+        {
+            if (string.IsNullOrWhiteSpace(applicationRoot))
+            {
+                throw new ArgumentException("Application root is required.", "applicationRoot");
+            }
+
+            string binCandidate = Path.GetFullPath(Path.Combine(
+                applicationRoot,
+                "bin",
+                "NetBoost.Gui.exe"));
+            if (File.Exists(binCandidate))
+            {
+                return binCandidate;
+            }
+
+            string rootCandidate = Path.GetFullPath(Path.Combine(
+                applicationRoot,
+                "NetBoost.Gui.exe"));
+            if (File.Exists(rootCandidate))
+            {
+                return rootCandidate;
+            }
+
+            return binCandidate;
+        }
+
+        public static bool ShouldLaunchGui(string[] arguments)
+        {
+            if (arguments == null || arguments.Length == 0)
+            {
+                return true;
+            }
+
+            for (int i = 0; i < arguments.Length; i++)
+            {
+                string raw = arguments[i] ?? string.Empty;
+                string lower = raw.ToLowerInvariant();
+                if (lower == "--cli" || lower == "-cli")
+                {
+                    return false;
+                }
+                if (lower == "--gui" || lower == "-gui" ||
+                    lower == "--dark" || lower == "-dark" ||
+                    lower == "--light" || lower == "-light")
+                {
+                    continue;
+                }
+                if ((lower == "--lang" || lower == "-lang" || lower == "--page" || lower == "-page") && i + 1 < arguments.Length)
+                {
+                    i++;
+                    continue;
+                }
+                return false;
+            }
+
+            return true;
+        }
+
+        public static string[] StripLauncherModeArgs(string[] arguments)
+        {
+            if (arguments == null || arguments.Length == 0)
+            {
+                return new string[0];
+            }
+
+            var filtered = new List<string>(arguments.Length);
+            foreach (string raw in arguments)
+            {
+                string lower = (raw ?? string.Empty).ToLowerInvariant();
+                if (lower == "--cli" || lower == "-cli" || lower == "--gui" || lower == "-gui")
+                {
+                    continue;
+                }
+                filtered.Add(raw);
+            }
+            return filtered.ToArray();
+        }
+
+        public static ProcessStartInfo CreateGuiStartInfo(
+            string applicationRoot,
+            string[] forwardedArguments)
+        {
+            string guiPath = ResolveGuiPath(applicationRoot);
+            return new ProcessStartInfo
+            {
+                FileName = guiPath,
+                Arguments = BuildArgumentString(forwardedArguments),
+                WorkingDirectory = Path.GetFullPath(applicationRoot),
+                UseShellExecute = false,
+                WindowStyle = ProcessWindowStyle.Normal
+            };
         }
 
         public static string ResolveScriptPath(string applicationRoot)

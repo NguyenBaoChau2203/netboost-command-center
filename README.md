@@ -4,7 +4,13 @@ A terminal-based Windows network, cleanup and CS2 preparation toolkit, with opti
 
 Windows 10/11 · Windows PowerShell 5.1 · Vietnamese / English · MIT
 
-**Current release: v1.2.2** — [Download the portable ZIP](https://github.com/NguyenBaoChau2203/netboost-command-center/releases/download/v1.2.2/NetBoost-Command-Center-v1.2.2.zip) · [SHA-256 checksum](https://github.com/NguyenBaoChau2203/netboost-command-center/releases/download/v1.2.2/NetBoost-Command-Center-v1.2.2.zip.sha256) · [Release notes](docs/releases/v1.2.2.md)
+**Current release: v1.3.0** — [Download the portable ZIP](https://github.com/NguyenBaoChau2203/netboost-command-center/releases/download/v1.3.0/NetBoost-Command-Center-v1.3.0.zip) · [SHA-256 checksum](https://github.com/NguyenBaoChau2203/netboost-command-center/releases/download/v1.3.0/NetBoost-Command-Center-v1.3.0.zip.sha256) · [Release notes](docs/releases/v1.3.0.md)
+
+## Changes in v1.3.0
+
+- Adds native Windows WPF desktop GUI (`bin\NetBoost.Gui.exe`) with **Sakura Pink Claymorphism** styling, **Sakura Light / softened Sakura Dark Mode** toggle, live **VI / EN** switcher, Mochi Cat artwork, collapsible live engine console drawer, and full parity across DNS, 3-tier Cleanup Center, Network Throttle, CS2 Preparation, and Optional Tools.
+- Adds inline update status banners and direct **Update** action buttons for Mole CLI and Win11Debloat when checking GitHub releases in the GUI.
+- Double-clicking **NetBoost Command Center.exe** launches the GUI after UAC elevation; pass `--cli`, any CLI flag, or run **NetBoost_Command_Center.bat** to stay in terminal mode.
 
 ## Changes in v1.2.2
 
@@ -24,10 +30,12 @@ When upgrading from v1.0.1, extract the new ZIP into a new folder and run the in
 
 ## Run
 
-Extract the complete portable ZIP and double-click **NetBoost Command Center.exe**. The branded launcher requests administrator rights through UAC and opens the terminal menu. **NetBoost_Command_Center.bat** remains available as a fallback.
+Extract the complete portable ZIP and double-click **NetBoost Command Center.exe**. The branded launcher requests administrator rights through UAC and opens the Sakura Pink Claymorphism desktop GUI (`bin\NetBoost.Gui.exe`). Pass `--cli` or run **NetBoost_Command_Center.bat** for direct terminal mode.
 
 ```powershell
 & '.\NetBoost Command Center.exe'
+& '.\NetBoost Command Center.exe' --dark --lang vi
+& '.\NetBoost Command Center.exe' --cli
 & '.\NetBoost Command Center.exe' --lang en
 & '.\NetBoost Command Center.exe' --lang vi
 ```

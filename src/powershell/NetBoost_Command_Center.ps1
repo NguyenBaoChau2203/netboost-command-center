@@ -6,7 +6,7 @@ try {
 } catch {}
 
 $AppName = 'NetBoost Command Center'
-$AppVersion = '1.2.2'
+$AppVersion = '1.3.0'
 $TaskName = 'NetBoost Auto DNS Optimizer'
 $ScriptPath = $PSCommandPath
 $RawArgs = @($args)
